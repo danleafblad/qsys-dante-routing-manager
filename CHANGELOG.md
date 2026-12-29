@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — Device checkboxes and receive-channel scopes
+- Replaced receiver list/toggle action with checkbox-style per-device controls and paginated rows.
+- Each included device has a channel dropdown with all, clear and individual RX toggles.
+- Added channel-level capture, mutation and readback scope; excluded channels stay untouched.
+- Schema-2 presets load as all-RX scopes; saved captures are preserved if Designer retains the slot storage.
+- Automated tests cover partial channel recall, migration, pagination and existing safeguards.
+
 ## 0.2.0 — Scoped preset development preview
 - Eight named slots with independent site-bound receiver selections and saved RX routes.
 - Capture fresh assignments, explicit unassigned channels, and display the saved routes.

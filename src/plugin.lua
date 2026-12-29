@@ -1,13 +1,14 @@
 -- Dante Routing Manager: independent Q-SYS control plugin.
 PluginInfo = {
   Name = "Dante Routing Manager",
-  Version = "0.2.0.0",
-  BuildVersion = "0.2.0.0",
+  Version = "0.3.0.0",
+  BuildVersion = "0.3.0.0",
   Id = "b562fc8e-3ff9-4ec6-9f72-cf5b8af1b269",
-  Description = "Site-scoped Dante Director routing presets with selective receivers",
+  Description = "Site-scoped Dante Director routing presets with selective receivers and RX channels",
   Author = "Dante Routing Manager contributors"
 }
 local SLOT_COUNT = 8
+local RECEIVER_ROWS = 8
 local PageNames = {"Connection", "Presets", "Recall"}
 
 function GetColor(props) return {40,87,115} end
@@ -27,15 +28,20 @@ function GetControls(props)
     controls[#controls+1]=c
   end
   for _,name in ipairs({"ApiKey","Site","Device","Channels","PresetSlot","PresetName",
-      "Receivers","CaptureRows","PreviewRows","ResultRows"}) do add(name,"Text") end
-  for _,name in ipairs({"Status","DeviceInfo","PresetInfo","CaptureInfo","PreviewInfo","ResultInfo"}) do
+      "CaptureRows","PreviewRows","ResultRows"}) do add(name,"Text") end
+  for _,name in ipairs({"Status","DeviceInfo","PresetInfo","CaptureInfo","PreviewInfo","ResultInfo","ReceiverPage"}) do
     add(name,"Indicator",{IndicatorType="Text"})
   end
-  for _,name in ipairs({"Connect","Mock","Reset","Refresh","MockAlternate","ToggleReceiver",
+  for _,name in ipairs({"Connect","Mock","Reset","Refresh","MockAlternate","PrevReceiverPage","NextReceiverPage",
       "IncludeAll","ClearSelection","ClearSlot","Capture","Preview","Apply"}) do
     add(name,"Button",{ButtonType="Trigger"})
   end
   add("ArmLive","Button",{ButtonType="Toggle"})
+  for i=1,RECEIVER_ROWS do
+    add("IncludeReceiver"..i,"Button",{ButtonType="Toggle"})
+    add("ReceiverName"..i,"Indicator",{IndicatorType="Text"})
+    add("ReceiverChannels"..i,"Text")
+  end
   -- One hidden persistent text control per slot; no API credentials in these stores.
   for i=1,SLOT_COUNT do add("PresetData"..i,"Text") end
   return controls
@@ -59,7 +65,7 @@ function GetControlLayout(props)
   local function readout(name,x,y,w,h)
     field(name,x,y,w,h,"Text",true); layout[name].WordWrap=true
   end
-  label("Dante Routing Manager | v0.2.0",16,10,778,28,19)
+  label("Dante Routing Manager | v0.3.0",16,10,778,28,19)
   readout("Status",16,42,778,48)
   local page=(props and props.page_index and props.page_index.Value) or 1
   if page==1 then
@@ -85,16 +91,29 @@ function GetControlLayout(props)
     field("PresetName",310,124,484,28)
     readout("PresetInfo",16,160,778,45)
     if page==2 then
-    label("Receive devices — select a row, then toggle inclusion",16,216,778,18)
-    field("Receivers",16,238,778,155,"ListBox")
-    button("ToggleReceiver","Toggle selected",16,401,175)
-    button("IncludeAll","Include all available RX",201,401,205)
-    button("ClearSelection","Clear selection",416,401,175)
-    button("ClearSlot","Clear slot",601,401,193)
-    button("Capture","Capture selected routing",16,444,225)
-    readout("CaptureInfo",251,444,543,42)
-    label("Saved receiver assignments (including unassigned)",16,495,778,18)
-    field("CaptureRows",16,517,778,132,"ListBox")
+      label("Include",16,216,56,18)
+      label("Receiving device",78,216,405,18)
+      label("RX channel selection",490,216,304,18)
+      for i=1,RECEIVER_ROWS do
+        local y=238+(i-1)*32
+        local name="IncludeReceiver"..i
+        layout[name]={Style="Button",ButtonStyle="Toggle",ButtonVisualStyle="Flat",
+          Legend="",Position={28,y},Size={26,26},FontSize=16,Color={40,120,85},
+          UnlinkOffColor=true,OffColor={100,100,100},StrokeColor={70,70,70},
+          StrokeWidth=1,CornerRadius=3,TextColor={255,255,255}}
+        field("ReceiverName"..i,78,y,405,26,"Text",true)
+        field("ReceiverChannels"..i,490,y,304,26,"ComboBox")
+      end
+      button("PrevReceiverPage","Previous",16,500,105)
+      readout("ReceiverPage",131,500,210,32)
+      button("NextReceiverPage","Next",351,500,105)
+      button("IncludeAll","Include all RX",466,500,155)
+      button("ClearSelection","Clear selection",631,500,163)
+      button("Capture","Capture selected routing",16,540,225)
+      readout("CaptureInfo",251,540,406,40)
+      button("ClearSlot","Clear slot",667,540,127)
+      label("Saved receiver assignments (including explicitly unassigned RX)",16,589,778,18)
+      field("CaptureRows",16,612,778,150,"ListBox")
     else
       label("Review the proposed changes before applying. Live recall must be armed.",16,216,778,20)
       button("Preview","Preview recall",16,246,175)

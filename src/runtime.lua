@@ -23,7 +23,8 @@ if Controls then
   local loadedSite,mockInventory=nil,nil
   local pending,operation,generation=false,nil,0
   local slots,slotLabels,slotIndex={}, {}, 1
-  local receiverLabels,preview={},nil
+  local receiverRows,channelActions,preview={}, {}, nil
+  local receiverPage,receiverPageCount=1,1
 
   local function status(s) Controls.Status.String=s end
   local function choices(c,items,selection)
@@ -61,12 +62,20 @@ if Controls then
     Controls.MockAlternate.IsDisabled=busy or mode~="Mock" or not loadedSite or loadedSite.id~="mock-home"
     Controls.PresetSlot.IsDisabled=busy
     Controls.PresetName.IsDisabled=busy or not p
-    Controls.Receivers.IsDisabled=busy or not allowed
-    Controls.ToggleReceiver.IsDisabled=not allowed
+    Controls.PrevReceiverPage.IsDisabled=busy or not allowed or receiverPage<=1
+    Controls.NextReceiverPage.IsDisabled=busy or not allowed or receiverPage>=receiverPageCount
+    for i=1,RECEIVER_ROWS do
+      local d=receiverRows[i]
+      local included=d and p and Preset.isSelected(p,d.id)
+      Controls["IncludeReceiver"..i].IsDisabled=not allowed or not d or
+        (not Model.availableReceiver(d) and not included)
+      Controls["ReceiverChannels"..i].IsDisabled=not allowed or not d or not included or
+        not Model.availableReceiver(d)
+    end
     Controls.IncludeAll.IsDisabled=not allowed
     Controls.ClearSelection.IsDisabled=not allowed or #p.selection==0
     Controls.ClearSlot.IsDisabled=busy
-    Controls.Capture.IsDisabled=not allowed or #p.selection==0
+    Controls.Capture.IsDisabled=not allowed or not Preset.canCapture(p)
     Controls.Preview.IsDisabled=busy or not sameSite(p) or not p.snapshot
     Controls.ArmLive.IsDisabled=busy or mode~="Director" or preview==nil or preview.changed==0
     Controls.Apply.IsDisabled=busy or preview==nil or
@@ -81,12 +90,67 @@ if Controls then
     choices(Controls.PresetSlot,slotLabels,slotLabels[slotIndex])
   end
 
+  local function refreshReceiverRows(p)
+    receiverRows={}; channelActions={}
+    local available,unknown={},0
+    if canEdit(p) then
+      for _,d in ipairs(inventory) do
+        if d.rxKnown and #d.rx>0 then available[#available+1]=d
+        elseif not d.rxKnown then unknown=unknown+1 end
+      end
+    end
+    receiverPageCount=math.max(1,math.ceil(#available/RECEIVER_ROWS))
+    receiverPage=math.max(1,math.min(receiverPage,receiverPageCount))
+    Controls.ReceiverPage.String=string.format("Page %d / %d | %d receivers",receiverPage,receiverPageCount,#available)
+    for i=1,RECEIVER_ROWS do
+      local d=available[(receiverPage-1)*RECEIVER_ROWS+i]
+      receiverRows[i]=d
+      local toggle=Controls["IncludeReceiver"..i]
+      local dropdown=Controls["ReceiverChannels"..i]
+      local name=Controls["ReceiverName"..i]
+      local included=d and Preset.isSelected(p,d.id) or false
+      toggle.Boolean=included
+      toggle.Legend=included and "✓" or ""
+      local present=d~=nil
+      toggle.IsInvisible=not present
+      dropdown.IsInvisible=not present
+      name.IsInvisible=not present
+      channelActions[i]={}
+      if present then
+        name.String=d.name.." | "..#d.rx.." RX | "..d.connectivity
+        if not included then
+          choices(dropdown,{"Not included"},"Not included")
+        else
+          local scope=p.channelScopes[d.id]
+          local summary=scope and string.format("Custom (%d / %d RX)",#scope,#d.rx)
+            or string.format("All RX channels (%d)",#d.rx)
+          local items={summary,"Select all RX channels","Clear RX selection"}
+          local actions={[items[2]]="all",[items[3]]="none"}
+          for _,rx in ipairs(d.rx) do
+            if type(rx.index)=="number" and rx.index>=1 and rx.index%1==0 then
+              local selected=Preset.channelIncluded(p,d.id,rx.index)
+              local text=string.format("%s RX %d | %s",selected and "[x]" or "[ ]",rx.index,
+                type(rx.name)=="string" and rx.name or "(unnamed)")
+              items[#items+1]=text
+              actions[text]=rx.index
+            end
+          end
+          channelActions[i]=actions
+          choices(dropdown,items,summary)
+        end
+      else
+        name.String=""; choices(dropdown,{})
+      end
+    end
+    return unknown
+  end
+
   local function refreshPresetUI()
     local p=currentPreset()
     Controls.PresetName.String=p and p.name or ""
+    local unknown=refreshReceiverRows(p)
     if not p then
       Controls.PresetInfo.String="Invalid slot storage. Clear slot to initialize it."
-      choices(Controls.Receivers,{})
       choices(Controls.CaptureRows,{})
       Controls.CaptureInfo.String="No valid capture"
       updateButtons()
@@ -95,27 +159,16 @@ if Controls then
     local detail=p.siteId=="" and "Not bound to a site" or (p.mode.." | "..p.siteName)
     if p.siteId~="" and not sameSite(p) then detail=detail.." | select its matching site to edit/recall" end
     Controls.PresetInfo.String=string.format("%s | %d selected receiver(s)",detail,#p.selection)
-    local previous=receiverLabels[Controls.Receivers.String]
-    receiverLabels={}
-    local rows,selection,unavailable={},nil,0
-    for _,d in ipairs(inventory) do
-      if d.rxKnown and #d.rx>0 then
-        local row=(Preset.isSelected(p,d.id) and sameSite(p) and "[x] " or "[ ] ")..d.name..
-          " | "..#d.rx.." RX | "..d.connectivity.." | "..d.id
-        rows[#rows+1]=row
-        receiverLabels[row]=d.id
-        if previous==d.id then selection=row end
-      elseif not d.rxKnown then unavailable=unavailable+1 end
+    if unknown>0 then
+      Controls.PresetInfo.String=Controls.PresetInfo.String.." | "..unknown.." devices have unknown RX data"
     end
-    if not sameSite(p) and p.siteId~="" then rows={}; receiverLabels={}; selection=nil end
-    choices(Controls.Receivers,rows,selection or rows[1])
-    if unavailable>0 and canEdit(p) then
-      Controls.PresetInfo.String=Controls.PresetInfo.String.." | "..unavailable.." devices have unknown RX data"
+    if #p.selection>0 and not Preset.canCapture(p) then
+      Controls.PresetInfo.String=Controls.PresetInfo.String.." | select at least one RX for each included device"
     end
     local captured,assigned,total=Preset.rows(p)
     choices(Controls.CaptureRows,captured)
     Controls.CaptureInfo.String=p.snapshot and string.format("%d assigned / %d RX saved",assigned,total)
-      or "Not captured. Select receivers and capture."
+      or "Not captured. Select receivers and channels, then capture."
     updateButtons()
   end
 
@@ -148,7 +201,7 @@ if Controls then
       if raw=="" then slots[i]=Preset.empty(i)
       else
         local ok,decoded=pcall(json.decode,raw)
-        if ok and Preset.validate(decoded) then slots[i]=decoded else slots[i]=false end
+        if ok then slots[i]=Preset.migrate(decoded) or false else slots[i]=false end
       end
     end
     refreshSlotChoices()
@@ -333,36 +386,79 @@ if Controls then
     if savePreset(new) then status("Preset name saved.") end
   end
 
-  local function changeSelection(ids)
+  local function changeSelection(ids,resetChannels)
     if locked() or not canEdit(currentPreset()) then return end
     invalidatePreview()
-    if savePreset(Preset.withSelection(currentPreset(),ids,loadedSite,mode)) then
-      status("Selection saved. Capture routing to create/update this preset.")
-    end
+    if savePreset(Preset.withSelection(currentPreset(),ids,loadedSite,mode,resetChannels)) then
+      status("Device/channel selection saved. Capture routing to update this preset.")
+    else refreshPresetUI() end
   end
-  Controls.ToggleReceiver.EventHandler=function()
-    if locked() or not canEdit(currentPreset()) then return end
-    local id=receiverLabels[Controls.Receivers.String]
-    if not id then status("Select a receiver row first."); return end
-    local p=currentPreset()
-    local new,found={},false
-    for _,selected in ipairs(p.selection) do
-      if selected==id then found=true else new[#new+1]=selected end
+
+  Controls.PrevReceiverPage.EventHandler=function()
+    if locked() or receiverPage<=1 then return end
+    receiverPage=receiverPage-1; refreshPresetUI()
+  end
+  Controls.NextReceiverPage.EventHandler=function()
+    if locked() or receiverPage>=receiverPageCount then return end
+    receiverPage=receiverPage+1; refreshPresetUI()
+  end
+
+  for i=1,RECEIVER_ROWS do
+    local row=i
+    Controls["IncludeReceiver"..row].EventHandler=function(control)
+      local d,p=receiverRows[row],currentPreset()
+      if locked() or not d or not canEdit(p) then return end
+      local include=Controls["IncludeReceiver"..row].Boolean
+      local was=Preset.isSelected(p,d.id)
+      if include==was then return end
+      if include and not Model.availableReceiver(d) then
+        refreshPresetUI(); status("Receiver is not currently available."); return
+      end
+      local ids={}
+      for _,id in ipairs(p.selection) do if id~=d.id then ids[#ids+1]=id end end
+      if include then ids[#ids+1]=d.id end
+      changeSelection(ids,false)
     end
-    if not found then
-      local d=Model.byId(inventory)[id]
-      if not Model.availableReceiver(d) then status("Receiver is not currently available."); return end
-      new[#new+1]=id
+
+    Controls["ReceiverChannels"..row].EventHandler=function()
+      local d,p=receiverRows[row],currentPreset()
+      if locked() or not d or not canEdit(p) or not Preset.isSelected(p,d.id) or not Model.availableReceiver(d) then return end
+      local dropdown=Controls["ReceiverChannels"..row]
+      local action=channelActions[row][dropdown.String]
+      if not action then refreshPresetUI(); return end
+      local indices
+      if action=="all" then indices=nil
+      elseif action=="none" then indices={}
+      else
+        -- Preserve previously selected RX indexes even if a device temporarily
+        -- stops advertising one: capture will then fail instead of silently omitting it.
+        indices={}
+        local scope=p.channelScopes[d.id]
+        local existing={}
+        if scope then
+          for _,index in ipairs(scope) do existing[index]=true end
+        else
+          for _,rx in ipairs(d.rx) do
+            if type(rx.index)=="number" and rx.index>=1 and rx.index%1==0 then existing[rx.index]=true end
+          end
+        end
+        existing[action]=not existing[action]
+        for index,selected in pairs(existing) do if selected then indices[#indices+1]=index end end
+      end
+      invalidatePreview()
+      local nextPreset=Preset.withChannels(p,d.id,indices)
+      if nextPreset and savePreset(nextPreset) then
+        status("Channel selection saved. Capture routing to update this preset.")
+      else refreshPresetUI() end
     end
-    changeSelection(new)
   end
   Controls.IncludeAll.EventHandler=function()
     if locked() or not canEdit(currentPreset()) then return end
     local ids={}
     for _,d in ipairs(inventory) do if Model.availableReceiver(d) then ids[#ids+1]=d.id end end
-    changeSelection(ids)
+    changeSelection(ids,true)
   end
-  Controls.ClearSelection.EventHandler=function() changeSelection({}) end
+  Controls.ClearSelection.EventHandler=function() changeSelection({},true) end
   Controls.ClearSlot.EventHandler=function()
     if locked() then return end
     invalidatePreview()
@@ -370,7 +466,7 @@ if Controls then
   end
 
   Controls.Capture.EventHandler=function()
-    if locked() or not sameSite(currentPreset()) or #currentPreset().selection==0 then return end
+    if locked() or not sameSite(currentPreset()) or not Preset.canCapture(currentPreset()) then return end
     local p=Model.clone(currentPreset())
     local site=loadedSite
     operation="capture"; invalidatePreview(); updateButtons()

@@ -39,7 +39,7 @@ local function tick()
 end
 
 dofile("dist/Dante Routing Manager.qplug")
-eq(PluginInfo.Version,"0.2.0.0")
+eq(PluginInfo.Version,"0.3.0.0")
 for _,def in ipairs(GetControls({})) do
   assert(not definitions[def.Name],"Duplicate control")
   definitions[def.Name]=def
@@ -72,7 +72,21 @@ local function selectContains(name,fragment)
 end
 local function slot(n) selectChoice("PresetSlot",Controls.PresetSlot.Choices[n]) end
 local function name(s) selectChoice("PresetName",s) end
-local function toggle(fragment) selectContains("Receivers",fragment); press("ToggleReceiver") end
+local function receiverRow(fragment)
+  for i=1,8 do
+    if Controls["ReceiverName"..i].String:find(fragment,1,true) then return i end
+  end
+  error("Receiver row not found: "..fragment)
+end
+local function toggle(fragment)
+  local i=receiverRow(fragment)
+  local c=Controls["IncludeReceiver"..i]
+  c.Boolean=not c.Boolean; press("IncludeReceiver"..i)
+end
+local function setChannel(fragment,channelFragment)
+  local i=receiverRow(fragment)
+  selectContains("ReceiverChannels"..i,channelFragment)
+end
 local function respond(code,reply)
   local request=table.remove(pending,1)
   assert(request,"No pending HTTP request")
@@ -94,7 +108,7 @@ press("Mock")
 noHttp()
 eq(Controls.Site.String,"Home test site")
 eq(#Controls.Device.Choices,5)
-eq(#Controls.Receivers.Choices,2)
+contains(Controls.ReceiverPage.String,"2 receivers")
 eq(Controls.Capture.IsDisabled,true)
 name("Auditorium")
 toggle("Demo Receiver")
@@ -149,12 +163,50 @@ restart()
 press("Mock")
 slot(2)
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
-contains(Controls.Receivers.Choices[1],"[x] Demo Lobby")
+eq(Controls["IncludeReceiver"..receiverRow("Demo Lobby")].Boolean,true)
 selectChoice("Site","Spare empty test site")
 eq(Controls.Preview.IsDisabled,true)
 eq(Controls.Capture.IsDisabled,true)
 selectChoice("Site","Home test site")
 eq(Controls.Preview.IsDisabled,false)
+
+-- A device checkbox includes every RX initially. Build a subset from zero.
+slot(5); name("Only RX 1 and 4")
+toggle("Demo Receiver")
+local demoRow=receiverRow("Demo Receiver")
+eq(Controls["ReceiverChannels"..demoRow].String,"All RX channels (4)")
+setChannel("Demo Receiver","Clear RX selection")
+eq(Controls.Capture.IsDisabled,true)
+setChannel("Demo Receiver","[ ] RX 1")
+setChannel("Demo Receiver","[ ] RX 4")
+eq(Controls["ReceiverChannels"..demoRow].String,"Custom (2 / 4 RX)")
+eq(Controls.Capture.IsDisabled,false)
+press("Capture")
+contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
+contains(Controls.CaptureRows.Choices[2],"RX 4")
+press("MockAlternate")
+press("Preview")
+contains(Controls.PreviewInfo.String,"2 change(s) across 1 receiver(s)")
+press("Apply")
+contains(Controls.ResultInfo.String,"2 / 2 captured RX verified")
+selectChoice("Device","Demo Receiver")
+contains(Controls.Channels.Choices[1],"Demo Mixer / Left")
+contains(Controls.Channels.Choices[2],"Demo Playback / Right")
+contains(Controls.Channels.Choices[3],"Demo Mixer / Left")
+contains(Controls.Channels.Choices[4],"(unassigned)")
+noHttp()
+
+-- A v0.2 all-RX capture is readable in the new storage model without erasing it.
+local old=clone(payloads[Controls.PresetData2.String])
+old.schemaVersion=2; old.channelScopes=nil; old.name="Migrated Lobby"
+Controls.PresetData8.String=require("rapidjson").encode(old)
+restart(); press("Mock"); slot(8)
+contains(Controls.PresetName.String,"Migrated Lobby")
+contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
+eq(Controls["ReceiverChannels"..receiverRow("Demo Lobby")].String,"All RX channels (1)")
+slot(5)
+eq(Controls["ReceiverChannels"..receiverRow("Demo Receiver")].String,"Custom (2 / 4 RX)")
+contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 
 -- Live data fixtures. The selected receiver has two channels, one explicitly unassigned.
 local function liveDevices(a,b,lobby)
@@ -258,6 +310,45 @@ end
 noHttp()
 contains(Controls.ResultInfo.String,"write error")
 contains(Controls.Status.String,"Incomplete recall")
+
+-- Real request shape with only one channel selected; unrelated RX metadata
+-- can change while the preview is open without writing that channel.
+slot(6); name("Selective live")
+toggle("House Receiver")
+setChannel("House Receiver","Clear RX selection")
+setChannel("House Receiver","[ ] RX 1")
+press("Capture")
+deviceReply("Source A","","Source A")
+contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
+press("Preview")
+deviceReply("Source B","Source B","Source B")
+contains(Controls.PreviewInfo.String,"1 change(s)")
+arm(); press("Apply")
+deviceReply("Source B","","Source B")
+eq(outgoing().variables.input.deviceId,"rx")
+eq(#outgoing().variables.input.subscriptions,1)
+eq(outgoing().variables.input.subscriptions[1].rxChannelIndex,1)
+respond(200,{data={DeviceRxChannelsSubscriptionSet={ok=true}}})
+tick(); deviceReply("Source A","Source B","Source B")
+contains(Controls.ResultInfo.String,"1 / 1 captured RX verified")
+noHttp()
+
+-- Pagination: more receivers than render slots. Page 2 maps to its own device.
+press("Refresh")
+deviceReply("Source A","Source B","Source B",function(raw)
+  for i=1,10 do
+    raw[#raw+1]={id="extra-"..i,name=string.format("ZZ Extra %02d",i),status={connectivity="OK"},
+      rxChannels={{index=1,name="Input",status="NONE"}},txChannels={}}
+  end
+end)
+slot(7); contains(Controls.ReceiverPage.String,"Page 1 / 2")
+press("NextReceiverPage"); contains(Controls.ReceiverPage.String,"Page 2 / 2")
+toggle("ZZ Extra 10")
+contains(Controls.PresetInfo.String,"1 selected")
+local stored=payloads[Controls.PresetData7.String]
+eq(stored.selection[1],"extra-10")
+press("PrevReceiverPage"); contains(Controls.ReceiverPage.String,"Page 1 / 2")
+eq(Controls.NextReceiverPage.IsDisabled,false)
 press("Reset")
 eq(Controls.ApiKey.String,"")
 eq(#Controls.Site.Choices,0)
@@ -270,4 +361,4 @@ contains(Controls.Status.String,"Invalid JSON")
 Controls.ApiKey.String="bad-key"
 press("Connect"); respond(0,nil)
 contains(Controls.Status.String,"HTTPS connection failed")
-print("PASS: persistent per-slot scope, mock isolated recall, live preview/arm/recheck, explicit clearing, verified readback, partial failure, errors")
+print("PASS: checkbox rows and pagination, per-device RX subsets, v0.2 migration, isolated recall, guarded live mutation, explicit clearing, readback, partial failure")

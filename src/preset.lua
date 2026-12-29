@@ -26,19 +26,27 @@ local function selectedSet(p)
 end
 
 function Preset.empty(i)
-  return {schemaVersion=2,name="Preset "..i,siteId="",siteName="",mode="",selection={}}
+  return {schemaVersion=3,name="Preset "..i,siteId="",siteName="",mode="",selection={},channelScopes={}}
 end
 
 function Preset.validate(p)
-  if type(p)~="table" or p.schemaVersion~=2 or type(p.name)~="string"
+  if type(p)~="table" or p.schemaVersion~=3 or type(p.name)~="string"
       or type(p.siteId)~="string" or type(p.siteName)~="string"
-      or type(p.mode)~="string" or type(p.selection)~="table" then return false end
+      or type(p.mode)~="string" or type(p.selection)~="table" or type(p.channelScopes)~="table" then return false end
   local ids={}
   for _,id in ipairs(p.selection) do
     if type(id)~="string" or id=="" or ids[id] then return false end
     ids[id]=true
   end
   if #p.selection>0 and (p.siteId=="" or (p.mode~="Mock" and p.mode~="Director")) then return false end
+  for id,indices in pairs(p.channelScopes) do
+    if not ids[id] or type(indices)~="table" then return false end
+    local seen={}
+    for k,index in pairs(indices) do
+      if type(k)~="number" or k<1 or k%1~=0 or k>#indices or not channelIndex(index) or seen[index] then return false end
+      seen[index]=true
+    end
+  end
   if p.snapshot==nil then return true end
   local snap=p.snapshot
   if type(snap)~="table" or type(snap.receivers)~="table" or #snap.receivers~=#p.selection or #snap.receivers==0 then return false end
@@ -46,25 +54,71 @@ function Preset.validate(p)
     if type(r)~="table" or type(r.deviceId)~="string" or not ids[r.deviceId]
       or type(r.deviceName)~="string" or type(r.routes)~="table" or #r.routes==0 then return false end
     ids[r.deviceId]=nil
+    local scope=p.channelScopes[r.deviceId]
+    local expected={}
+    if scope then
+      if #scope~=#r.routes then return false end
+      for _,index in ipairs(scope) do expected[index]=true end
+    end
     local rxIds={}
     for _,rx in ipairs(r.routes) do
       if type(rx)~="table" or not channelIndex(rx.rxChannelIndex) or rxIds[rx.rxChannelIndex]
         or type(rx.rxName)~="string" or type(rx.subscribedDevice)~="string" or type(rx.subscribedChannel)~="string"
         or ((rx.subscribedDevice=="")~=(rx.subscribedChannel=="")) then return false end
+      if scope and not expected[rx.rxChannelIndex] then return false end
       rxIds[rx.rxChannelIndex]=true
     end
   end
   return next(ids)==nil
 end
 
+-- v0.2 snapshots represented all RX channels on selected receivers.
+-- Preserve the capture and upgrade it as an all-channel preset.
+function Preset.migrate(p)
+  if type(p)=="table" and p.schemaVersion==2 then
+    p=Model.clone(p); p.schemaVersion=3; p.channelScopes={}
+  end
+  if Preset.validate(p) then return p end
+  return nil
+end
+
+function Preset.channelIncluded(p,id,index)
+  local scope=p.channelScopes[id]
+  if not scope then return true end
+  for _,i in ipairs(scope) do if i==index then return true end end
+  return false
+end
+
+function Preset.canCapture(p)
+  if not p or #p.selection==0 then return false end
+  for _,id in ipairs(p.selection) do
+    local scope=p.channelScopes[id]
+    if scope and #scope==0 then return false end
+  end
+  return true
+end
+
+function Preset.withChannels(p,id,indices)
+  if not Preset.isSelected(p,id) then return nil end
+  local new=Model.clone(p)
+  new.channelScopes[id]=indices and Model.clone(indices) or nil
+  if indices then table.sort(new.channelScopes[id]) end
+  new.snapshot=nil
+  return new
+end
+
 function Preset.matches(p,site,mode)
   return site and p.siteId==site.id and p.mode==mode
 end
 function Preset.isSelected(p,id) return selectedSet(p)[id]==true end
-function Preset.withSelection(p,ids,site,mode)
+function Preset.withSelection(p,ids,site,mode,resetChannels)
   local new=Model.clone(p)
   new.selection=Model.clone(ids)
   table.sort(new.selection)
+  local included=selectedSet(new)
+  for id in pairs(new.channelScopes) do
+    if resetChannels or not included[id] then new.channelScopes[id]=nil end
+  end
   new.siteId,new.siteName,new.mode=site.id,site.name,mode
   new.snapshot=nil
   return new
@@ -72,7 +126,7 @@ end
 
 function Preset.capture(p,site,devices,mode)
   if not Preset.matches(p,site,mode) then return nil,"Preset belongs to a different site or mode." end
-  if #p.selection==0 then return nil,"Select at least one receiving device." end
+  if not Preset.canCapture(p) then return nil,"Select a receiver and at least one RX channel on each included receiver." end
   local byId=Model.byId(devices)
   local result={receivers={}}
   for _,id in ipairs(p.selection) do
@@ -83,10 +137,15 @@ function Preset.capture(p,site,devices,mode)
     for _,rx in ipairs(d.rx) do
       if not channelIndex(rx.index) or seen[rx.index] then return nil,"Invalid RX index on "..d.name end
       seen[rx.index]=true
-      local route,err=rxAssignment(rx)
-      if not route then return nil,d.name.." RX "..rx.index..": "..err end
-      receiver.routes[#receiver.routes+1]=route
+      if Preset.channelIncluded(p,id,rx.index) then
+        local route,err=rxAssignment(rx)
+        if not route then return nil,d.name.." RX "..rx.index..": "..err end
+        receiver.routes[#receiver.routes+1]=route
+      end
     end
+    local scope=p.channelScopes[id]
+    if scope and #receiver.routes~=#scope then return nil,"Selected RX channel unavailable: "..d.name end
+    if #receiver.routes==0 then return nil,"No RX channels selected: "..d.name end
     result.receivers[#result.receivers+1]=receiver
   end
   local new=Model.clone(p); new.snapshot=result
@@ -136,13 +195,18 @@ function Preset.plan(p,site,devices,mode)
   for _,saved in ipairs(p.snapshot.receivers) do
     local d=byId[saved.deviceId]
     if not Model.availableReceiver(d) then return nil,"Unavailable receiver: "..saved.deviceName end
-    if #d.rx~=#saved.routes then return nil,"RX channel count changed: "..d.name end
+    if not p.channelScopes[saved.deviceId] and #d.rx~=#saved.routes then return nil,"RX channel count changed: "..d.name end
     local current={}
     for _,rx in ipairs(d.rx) do
-      if not channelIndex(rx.index) or current[rx.index] then return nil,"Invalid RX index on "..d.name end
-      local route,err=rxAssignment(rx)
-      if not route then return nil,d.name.." RX "..rx.index..": "..err end
-      current[rx.index]=route
+      if not channelIndex(rx.index) or current[rx.index]~=nil then return nil,"Invalid RX index on "..d.name end
+      if Preset.channelIncluded(p,saved.deviceId,rx.index) then
+        local route,err=rxAssignment(rx)
+        if not route then return nil,d.name.." RX "..rx.index..": "..err end
+        current[rx.index]=route
+      else
+        -- Only track index uniqueness; do not inspect or change excluded subscriptions.
+        current[rx.index]=false
+      end
     end
     local group={deviceId=d.id,subscriptions={}}
     for _,desired in ipairs(saved.routes) do
@@ -180,7 +244,7 @@ function Preset.verify(p,devices)
   for _,saved in ipairs(p.snapshot.receivers) do
     local d=byId[saved.deviceId]
     local current={}
-    local valid=d and d.rxKnown and #d.rx==#saved.routes
+    local valid=d and d.rxKnown and (p.channelScopes[saved.deviceId]~=nil or #d.rx==#saved.routes)
     if valid then
       for _,rx in ipairs(d.rx) do
         if not channelIndex(rx.index) or current[rx.index] then valid=false; break end
