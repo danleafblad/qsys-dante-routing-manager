@@ -2,48 +2,65 @@
 
 Independent experimental Q-SYS plugin for managing Dante routing through the documented Dante Managed API. Not an Audinate or Q-SYS product.
 
-**Version 0.1.0 — read-only development preview.** Target: Q-SYS Designer 10.5.2. No routing changes, presets recalled, devices renamed, or enrolment changes are implemented.
+**Version 0.2.0 — development preview for Q-SYS Designer 10.5.2.** Includes eight named, independently scoped preset slots and explicit preview/apply with readback. Only Dante Director and simulated data are supported in this build. Live recall is experimental: test only with non-production devices.
 
-## Install and test
+## Install or update
 
-1. Download [Dante Routing Manager.qplug](dist/Dante%20Routing%20Manager.qplug) (use the raw/download option; do not save the GitHub HTML page).
-2. On Windows, copy it to your user Documents folder under `QSC\Q-Sys Designer\Plugins` (e.g. `%USERPROFILE%\Documents\QSC\Q-Sys Designer\Plugins`). If Documents is redirected, use the actual Documents folder.
-3. Open/restart Designer 10.5.2, create a blank design, and drag **Dante Routing Manager** from Schematic Elements > Plugins (user plugins) to the schematic.
-4. Press F6 to emulate. Double-click the plugin and click **Load mock data**. Choose Demo Receiver and verify the four RX assignments. Click **Capture site routing** and confirm 3 assigned, 4 RX captured, 1 unavailable.
-5. For a live test, create a temporary, least-privilege API key in Dante Director (Settings > API Keys) restricted to the intended home/test site. Ensure the home devices are enrolled and online. Do not use a production client's credentials.
-6. Enter the test key in the API key field and click **Connect to Director**. The plugin reads sites, selects the first site and retrieves its devices and channels. Choose the desired site and device. Compare assignments with Dante Controller.
-7. Click **Capture site routing** to preview the returned RX assignments. Capture includes unassigned channels and unresolved subscriptions; it is not a verified-audio snapshot. It is session-only and is cleared on refresh/site change/reset.
-8. Click **Reset / clear key** before saving/sharing the Q-SYS design. Revoke the temporary key when done. Do not share a screenshot with an entered key, or commit a design containing it.
+1. Download [Dante Routing Manager.qplug](dist/Dante%20Routing%20Manager.qplug) using the raw/download option (do not save the GitHub HTML page).
+2. Close Q-SYS Designer. Replace the old file in your Windows user Documents folder under `QSC\Q-Sys Designer\Plugins` (often `%USERPROFILE%\Documents\QSC\Q-Sys Designer\Plugins`). If Documents is redirected, use the actual Documents folder.
+3. Reopen Designer 10.5.2 and create a fresh blank test design. Drag **Dante Routing Manager** into the schematic from Schematic Elements > Plugins. The plugin header should say v0.2.0. Starting with a fresh design avoids relying on migration of a v0.1 component.
+4. Press F6 to emulate. There are three pages: Connection, Presets, and Recall.
 
-The key is entered in a normal text field (not masked), cleared immediately when Connect is pressed, and held in Lua runtime memory until reset/restart or reconnect. It is not shipped in this repository. No raw API response is logged. If an API request fails, the status field displays a generic error. HTTPS uses the fixed Director service endpoint.
+## Test mock mode first
 
-Live emulation and actual Core behavior require hands-on verification. If live HTTPS fails during emulation, verify internet/DNS and API key/site permissions; try Audinate's official Postman collection with the same key. Do not disable TLS security to make the test work.
+1. Connection: click **Load mock data**. The Home test site should contain 5 devices, including Demo Receiver and Demo Lobby.
+2. Presets: select slot 01 and enter a name (e.g. Auditorium). Select the Demo Receiver row and click **Toggle selected**. It should display `[x]`. Leave Demo Lobby excluded.
+3. Click **Capture selected routing**. Expect 3 assigned / 4 RX saved. The fourth channel is explicitly unassigned.
+4. Select slot 02 and name it Lobby. Select Demo Lobby only, toggle inclusion, and capture. Expect 1 assigned / 1 RX saved.
+5. Connection: click **Simulate alternate routing (mock only)**. This changes both demo receivers, without HTTP requests.
+6. Recall: select the Auditorium slot, click **Preview recall**, expect 4 changes across 1 receiver, and click **Apply preview**. Expect 4/4 captured RX verified. In Connection, select Demo Lobby: its source should still be Demo Playback / Left.
+7. Recall the Lobby slot. Expect 1 change and 1/1 verified. Inspect Demo Lobby; its source should now be Demo Mixer / Right.
+8. Save the design with the mock presets, stop emulation, and reopen/re-emulate. Load mock data again; check that slot names, selected devices and captures survive. This actual Q-SYS Designer persistence test is still needed; the automated test simulates stored control values.
+
+## Live Director test
+
+1. Generate a dedicated temporary API key (Settings > API Keys) scoped to the intended home/test site. Ensure the home Dante devices are enrolled and online. First try discovery and capture with a read-only key, if available.
+2. Connection: enter the key and click **Connect to Director**. Select the intended site. Confirm the device/channel inventory agrees with Dante Controller.
+3. Presets: use a new slot (mock and Director presets are not interchangeable). Select the receiving device whose subscriptions you want to manage. Toggle its inclusion, then capture. **Include all available RX** selects all online receivers with known RX channels; unavailable/unknown devices are not silently included. Check the displayed selection and saved rows.
+4. Make one harmless routing change via Dante Controller on a test receiver. Use an API key authorized for routing changes for the recall test.
+5. Recall: click **Preview recall** and inspect the proposed difference. Confirm that the only change(s) involve the intended receiver. **Arm live recall** and then click **Apply preview**.
+6. The plugin refreshes routing, aborts if the preview is stale, writes only differing subscriptions on selected receiver(s), and reads back status. Check the result against Dante Controller. The verification confirms reported subscription state, **not audible signal**.
+7. Click **Reset / clear key** before saving/sharing the design and revoke the temporary key when done.
+
+The key uses an unmasked temporary text field, clears on Connect and stays in Lua memory until Reset or restart. It is never stored in the preset slots. Do not save or share a design while the key is entered. No API headers or raw responses are logged. The API endpoint uses HTTPS and is fixed to Director.
+
+## Preset behavior and limitations
+
+- Every slot stores its own name, management mode, site ID, receiver selection and captured assignments in a hidden Q-SYS text control. Save your `.qsys` design to persist the control state; actual Core persistence/reboot behavior and maximum storage size have not been validated.
+- Capture reads fresh data, includes all RX channels on the chosen receivers, including explicitly unassigned RX. A selection edit invalidates that slot's old capture (recapture after editing); other slots remain untouched.
+- A recipe is tied to its original site and mode. Connect to the matching site to make changes, or reset a slot with **Clear slot**.
+- Preview blocks missing/offline receivers or transmitters, ambiguous TX names, changed RX channel counts or identities, and incomplete subscription metadata. Device IDs and RX indices identify the receiver; TX device/channel names identify the source. Renamed sources must be recaptured. Capture is not a network/cloud backup of everything.
+- Recall sends one request per changed receiver in sequence; no operation is atomically applied across multiple devices. If a request fails, later writes stop, then verification reports the actual state. Partial changes are possible. No automatic rollback in this release.
+- A fresh readback retries four times for both assigned and cleared subscriptions. A response acknowledging a request is not proof of established audio. Live source changes can interrupt audio.
+- Mock mode never uses the network, and neither mock preset nor captures can be applied to Director.
+- No DDM support, individual RX selection, unattended recall or control pins yet. Shared Audio Group and AES67/ST 2110 subscriptions are outside the documented Managed API's supported scope.
+- Live HTTPS, actual Q-SYS UI rendering and design-storage behavior require hands-on testing. This release is not production-ready.
 
 ## Development
-
-- `src/plugin.lua` — plugin definitions, control panel, layout
-- `src/model.lua` — data normalization, channel display, snapshot model and mock fixture
-- `src/runtime.lua` — read-only HTTPS/GraphQL requests, event handling, diagnostics
-- `tools/build.py` — deterministic concatenation/build
-- `tests/run.lua` — mocked Designer controls and HTTP client, request/response assertions
-
-From the repository root:
 
 ```sh
 python3 tools/build.py
 lua tests/run.lua
 ```
 
-Lua tests use a mock JSON codec and HTTP client. They do not prove real Q-SYS UI rendering, runtime JSON handling, TLS, or Director API compatibility. The packaged plugin uses Q-SYS's `rapidjson` and `HttpClient`.
+- `src/plugin.lua` — Q-SYS component, controls and page layout
+- `src/model.lua` — discovery, normalized inventory, mock fixtures
+- `src/preset.lua` — site/receiver selection, capture, preflight, diff and readback verification
+- `src/runtime.lua` — state machine, JSON slot storage, HTTPS/GraphQL operations
+- `tools/build.py` — deterministic concatenation
+- `tests/run.lua` — mocked Q-SYS controls, JSON codec, HTTP client and timer, tests of independent selection, restore, scoped recall, preflight, mutation shape, explicit clear and partial failure
 
-## Roadmap
-
-- Confirm live Director API discovery in Designer 10.5.2 Emulate mode.
-- Add DDM endpoint support with secure certificate handling.
-- Add multiple named preset slots and a verified persistent storage design.
-- Add explicit selection of receiver devices/channels, preflight/diff, subscription mutations and verification.
-- Report partial failures and offer explicit rollback.
-- Add UCI/control pins, import/export and XML routing import.
+GitHub Actions performs a rebuild, checks that the committed plugin is current, validates Lua syntax and runs the simulated integration test suite. Those tests do not exercise Q-SYS's actual rapidjson implementation, HTTP stack, UI, or Dante Director.
 
 ## References
 
