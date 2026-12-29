@@ -1,0 +1,9 @@
+.env
+.env.*
+*.qsys
+*.qsys.backup
+*.log
+*credentials*
+*secrets*
+__pycache__/
+.DS_Store

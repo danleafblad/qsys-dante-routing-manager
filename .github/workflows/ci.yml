@@ -1,0 +1,21 @@
+name: Lua check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - name: Rebuild plugin
+        run: python3 tools/build.py
+      - name: Verify build is current
+        run: git diff --exit-code -- dist
+      - name: Syntax check
+        run: luac5.4 -p "dist/Dante Routing Manager.qplug"
+      - name: Run simulated integration tests
+        run: lua5.4 tests/run.lua
