@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 — Persistent startup connection
+- Opt-in embedded credential and exact site ID storage (not a claim of encryption at rest).
+- Configurable Read Only / Active boot mode, automatic reconnect with bounded retry backoff for transient errors.
+- Routing Ready and Busy output pins, no automatic recall or queued early triggers.
+- Save, reconnect, disconnect and forget actions; changed key/site resets Boot Active.
+- Tests cover reboot simulation, exact-site selection, delayed connection, fail-closed startup, pin-triggered recall and credential clearing.
+
 ## 0.6.0 — Scrollable receiver tree and slot recall controls
 - Multiple independently expanded receivers, row/page scrolling with continuation headers.
 - Recall list with eight individual Preview and Recall buttons, independent of preset editor selection.

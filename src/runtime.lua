@@ -27,6 +27,39 @@ if Controls then
   local scrollOffset,maxOffset=1,1
   local expanded={}
   local active,cancelRecall=false,false
+  local startup,storage,storageIssue=nil,nil,nil
+  -- The embedded component is accessible only inside this plugin runtime.
+  local storageOK,secretControl=pcall(function() return SecretStorage["text.1"] end)
+  if storageOK and secretControl then storage=secretControl
+  else storageIssue="Startup storage unavailable" end
+  local function validStartup(value)
+    return type(value)=="table" and value.schemaVersion==1
+      and type(value.apiKey)=="string" and value.apiKey~=""
+      and type(value.siteId)=="string" and value.siteId~=""
+      and type(value.siteName)=="string" and type(value.startActive)=="boolean"
+  end
+  local function restoreStartup()
+    if not storage then return end
+    local raw=storage.String or ""
+    if raw=="" then return end
+    local ok,value=pcall(json.decode,raw)
+    if ok and validStartup(value) then startup=value
+    else storageIssue="Saved startup settings invalid; forget and save again" end
+  end
+  local function saveStartup(value)
+    if not storage or (value and not validStartup(value)) then return false end
+    local encoded=""
+    if value then
+      local ok,result=pcall(json.encode,value)
+      if not ok or type(result)~="string" then return false end
+      encoded=result
+    end
+    local previous=storage.String
+    storage.String=encoded
+    if storage.String~=encoded then storage.String=previous; return false end
+    startup=value; storageIssue=nil
+    return true
+  end
 
   local function status(s) Controls.Status.String=s end
   local function choices(c,items,selection)
@@ -60,6 +93,15 @@ if Controls then
     Controls.Reset.IsDisabled=busy
     Controls.Site.IsDisabled=busy
     Controls.Refresh.IsDisabled=busy or not selectedSite()
+    Controls.SaveStartup.IsDisabled=busy or not storage or mode~="Director" or not key or not loadedSite
+    Controls.ReconnectSaved.IsDisabled=busy or not startup
+    Controls.ForgetStartup.IsDisabled=busy or not storage or (not startup and not storageIssue)
+    Controls.StartupActive.IsDisabled=busy or not startup
+    Controls.StartupActive.Boolean=startup and startup.startActive or false
+    Controls.StartupActive.Legend=startup and startup.startActive and "Boot: Active" or "Boot: Read Only"
+    Controls.StartupInfo.String=storageIssue or (startup and
+      string.format("Auto-connect saved: %s | Boot: %s",startup.siteName,
+        startup.startActive and "Active" or "Read Only") or "No saved startup connection. Connect, select a site, then save.")
     Controls.MockAlternate.IsDisabled=busy or mode~="Mock" or not loadedSite or loadedSite.id~="mock-home"
     Controls.PresetSlot.IsDisabled=busy
     Controls.PresetName.IsDisabled=busy or not p
@@ -96,6 +138,9 @@ if Controls then
       Controls["PreviewSlot"..i].IsDisabled=busy or not ready
       Controls["RecallSlot"..i].IsDisabled=busy or not ready or not active
     end
+    Controls.Busy.Boolean=busy
+    -- A steady connection/active gate, not an idle pulse after every recall.
+    Controls.RoutingReady.Boolean=mode=="Director" and loadedSite~=nil and active
   end
 
   local function refreshSlotChoices()
@@ -309,7 +354,7 @@ if Controls then
     choices(Controls.Site,{})
     invalidatePreview()
     clearInventory()
-    status("Ready. Connect to Director or load mock data.")
+    status("Ready. Connect to Director, reconnect saved, or load mock data.")
     updateButtons()
   end
 
@@ -413,6 +458,84 @@ if Controls then
       if err then key=nil; mode="none"; finish("ERROR: "..err); return end
       loadSites(data.domains)
     end)
+  end
+  -- Restore the *exact* saved site ID. Never fall back to the first site.
+  -- Retry only transient transport/rate-limit/server errors, and never send
+  -- a mutation while connecting or waiting for the network.
+  local function transient(err)
+    if type(err)~="string" then return false end
+    local code=tonumber(err:match("^HTTP (%d+)"))
+    return err:find("HTTPS connection failed",1,true)~=nil or
+      err=="Could not start HTTPS request" or code==429 or (code and code>=500 and code<=599)
+  end
+  local connectSaved
+  connectSaved=function(attempt)
+    if locked() or not startup then return end
+    local config=startup
+    active=false; key=config.apiKey; mode="Director"; operation="startup"
+    local serial=generation
+    updateButtons(); status("Connecting to saved Director site...")
+    local function failed(err)
+      key=nil; mode="none"; active=false
+      clearInventory()
+      choices(Controls.Site,{}); sites={}
+      if transient(err) then
+        local delay=({5,15,30,60})[math.min(attempt,4)]
+        finish("Startup connection unavailable; retry in "..delay.."s | "..err)
+        Timer.CallAfter(function()
+          if serial==generation and startup and not locked() then connectSaved(attempt+1) end
+        end,delay)
+      else finish("ERROR: Saved connection blocked: "..err) end
+    end
+    request(domainsQuery,nil,function(data,err)
+      if err then failed(err); return end
+      local labels
+      labels,sites=Model.sites(data.domains)
+      local site,label
+      for _,candidate in ipairs(labels) do
+        if sites[candidate].id==config.siteId then site,label=sites[candidate],candidate; break end
+      end
+      if not site then failed("Saved site not accessible; select and save the correct site."); return end
+      choices(Controls.Site,labels,label)
+      fetchAndAdopt(site,function(ok,problem)
+        if not ok then failed(problem); return end
+        active=config.startActive
+        finish("Saved site connected: "..site.name..(active and " | ACTIVE" or " | READ ONLY"))
+      end)
+    end)
+  end
+  Controls.SaveStartup.EventHandler=function()
+    if locked() or mode~="Director" or not key or not loadedSite then return end
+    -- A new key or different target must explicitly opt into boot Active.
+    local keepActive=startup and startup.apiKey==key and startup.siteId==loadedSite.id and startup.startActive or false
+    if saveStartup({schemaVersion=1,apiKey=key,siteId=loadedSite.id,
+        siteName=loadedSite.name,startActive=keepActive}) then
+      status("Startup connection saved. Protect this design and its backups.")
+    else status("ERROR: Could not save startup connection.") end
+    updateButtons()
+  end
+  Controls.StartupActive.EventHandler=function()
+    if not locked() and startup then
+      local nextConfig=Model.clone(startup)
+      nextConfig.startActive=Controls.StartupActive.Boolean==true
+      if saveStartup(nextConfig) then
+        status(nextConfig.startActive and "Boot Active enabled for saved site; current mode unchanged."
+          or "Boot Read Only saved; current mode unchanged.")
+      else status("ERROR: Could not save startup mode.") end
+    end
+    updateButtons()
+  end
+  Controls.ReconnectSaved.EventHandler=function()
+    if locked() or not startup then return end
+    reset(); connectSaved(1)
+  end
+  Controls.ForgetStartup.EventHandler=function()
+    if locked() then return end
+    local cleared=saveStartup(nil)
+    reset()
+    status(cleared and "Saved credential removed; disconnected. Older backups may still contain it."
+      or "ERROR: Could not clear saved credential; disconnected.")
+    updateButtons()
   end
   Controls.Mock.EventHandler=function()
     if locked() then return end
@@ -693,5 +816,13 @@ if Controls then
   end
 
   restoreSlots()
+  restoreStartup()
   reset()
+  if startup then
+    local serial=generation
+    status("Saved Director connection: waiting for startup...")
+    Timer.CallAfter(function()
+      if serial==generation and startup and not locked() then connectSaved(1) end
+    end,1)
+  end
 end

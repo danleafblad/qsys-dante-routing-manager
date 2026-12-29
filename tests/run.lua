@@ -39,7 +39,7 @@ local function tick()
 end
 
 dofile("dist/Dante Routing Manager.qplug")
-eq(PluginInfo.Version,"0.6.0.0")
+eq(PluginInfo.Version,"0.7.0.0")
 for _,def in ipairs(GetControls({})) do
   assert(not definitions[def.Name],"Duplicate control")
   definitions[def.Name]=def
@@ -76,6 +76,13 @@ for index,page in ipairs(GetPages({})) do
   for name in pairs(layout) do assert(definitions[name],"Unknown control "..name); visible[name]=true end
 end
 for name in pairs(definitions) do assert(visible[name],"Missing control layout: "..name) end
+local components=GetComponents({})
+eq(#components,1); eq(components[1].Name,"SecretStorage")
+eq(components[1].Type,"custom_controls")
+eq(components[1].Properties.type_1,13); eq(components[1].Properties.count_1,1)
+eq(definitions.RoutingReady.PinStyle,"Output"); eq(definitions.Busy.PinStyle,"Output")
+eq(definitions.RoutingReady.UserPin,true); eq(definitions.StartupActive.UserPin,false)
+SecretStorage={["text.1"]={String=""}}
 Controls=controls
 local function restart() dofile("dist/Dante Routing Manager.qplug") end
 restart()
@@ -527,4 +534,94 @@ contains(Controls.Status.String,"Invalid JSON")
 Controls.ApiKey.String="bad-key"
 press("Connect"); respond(0,nil)
 contains(Controls.Status.String,"HTTPS connection failed")
-print("PASS: multi-expansion, scroll viewport, slot-specific preview/recall, exposed pin controls, read-only guard, mid-operation cancellation, scoped recall, migration, readback and partial failure")
+-- Persistent startup connection: opt-in, exact site ID, read-only by default.
+local function sitesReply()
+  respond(200,{data={domains={{id="other-site",name="A different site"},{id="site-1",name="Lab"}}}})
+end
+Controls.ApiKey.String="persistent-test-key-not-real"
+press("Connect"); sitesReply()
+eq(outgoing().variables.domainId,"other-site")
+respond(200,{data={domain={id="other-site",name="A different site",devices={}}}})
+selectChoice("Site","Lab"); deviceReply("Source A","","Source A")
+eq(Controls.SaveStartup.IsDisabled,false)
+press("SaveStartup")
+local saved=payloads[SecretStorage["text.1"].String]
+eq(saved.siteId,"site-1"); eq(saved.apiKey,"persistent-test-key-not-real")
+eq(saved.startActive,false)
+eq(Controls.ApiKey.String,"")
+contains(Controls.StartupInfo.String,"Lab")
+assert(not Controls.StartupInfo.String:find(saved.apiKey,1,true))
+eq(Controls.RoutingReady.Boolean,false)
+
+-- Reboot restores saved key and site, but not live Active unless configured.
+restart(); noHttp()
+eq(Controls.ActiveMode.Boolean,false)
+eq(Controls.RoutingReady.Boolean,false)
+press("RecallSlot6"); noHttp()
+tick(); eq(pending[1].Headers.Authorization,saved.apiKey)
+eq(Controls.Busy.Boolean,true); eq(Controls.RoutingReady.Boolean,false)
+sitesReply(); eq(outgoing().variables.domainId,"site-1")
+deviceReply("Source A","","Source A")
+eq(Controls.Site.String,"Lab")
+eq(Controls.ActiveMode.Boolean,false); eq(Controls.RoutingReady.Boolean,false)
+press("RecallSlot6"); noHttp()
+Controls.StartupActive.Boolean=true; press("StartupActive")
+eq(payloads[SecretStorage["text.1"].String].startActive,true)
+eq(Controls.ActiveMode.Boolean,false) -- startup preference does not unlock current session
+
+-- Boot Active only after a successful exact-site inventory read.
+restart()
+eq(Controls.ActiveMode.Boolean,false)
+tick(); eq(Controls.Busy.Boolean,true)
+respond(0,nil); noHttp()
+eq(Controls.Busy.Boolean,false); eq(Controls.RoutingReady.Boolean,false)
+contains(Controls.Status.String,"retry in 5s")
+press("RecallSlot6"); noHttp()
+tick(); sitesReply(); eq(outgoing().variables.domainId,"site-1")
+eq(Controls.RoutingReady.Boolean,false)
+respond(503,nil); noHttp()
+contains(Controls.Status.String,"retry in 15s")
+tick(); sitesReply(); deviceReply("Source B","Source B","Source B")
+eq(Controls.ActiveMode.Boolean,true); eq(Controls.RoutingReady.Boolean,true)
+eq(Controls.Busy.Boolean,false); noHttp()
+-- No automatic recall at startup. External pin works on the saved site.
+press("RecallSlot6")
+eq(Controls.Busy.Boolean,true); eq(Controls.RoutingReady.Boolean,true)
+deviceReply("Source B","Source B","Source B")
+eq(outgoing().variables.input.deviceId,"rx")
+eq(#outgoing().variables.input.subscriptions,1)
+respond(200,{data={DeviceRxChannelsSubscriptionSet={ok=true}}})
+tick(); deviceReply("Source A","Source B","Source B")
+contains(Controls.ResultInfo.String,"1 / 1 captured RX verified")
+eq(Controls.RoutingReady.Boolean,true); eq(Controls.Busy.Boolean,false)
+disarm()
+eq(Controls.RoutingReady.Boolean,false)
+eq(payloads[SecretStorage["text.1"].String].startActive,true)
+
+-- Missing or unauthorized saved site fails closed, never uses another site.
+restart(); tick()
+respond(200,{data={domains={{id="other-site",name="A different site"}}}})
+noHttp(); eq(#timers,0)
+contains(Controls.Status.String,"Saved site not accessible")
+eq(Controls.RoutingReady.Boolean,false)
+eq(Controls.ActiveMode.Boolean,false)
+press("ReconnectSaved"); respond(401,nil)
+noHttp(); eq(#timers,0); contains(Controls.Status.String,"401")
+eq(Controls.ActiveMode.Boolean,false)
+-- Disconnect cancels retries, preserving the startup configuration.
+press("ReconnectSaved"); respond(0,nil); eq(#timers,1)
+press("Reset"); tick(); noHttp()
+assert(SecretStorage["text.1"].String~="")
+-- Forget clears saved credential, disables auto-connect, and disconnects.
+press("ForgetStartup"); eq(SecretStorage["text.1"].String,"")
+eq(Controls.RoutingReady.Boolean,false)
+restart(); noHttp(); eq(#timers,0)
+eq(Controls.StartupActive.IsDisabled,true)
+-- Malformed storage must never start a connection or activate routing.
+SecretStorage["text.1"].String="corrupt-fixture"
+restart(); noHttp(); eq(#timers,0)
+contains(Controls.StartupInfo.String,"invalid")
+eq(Controls.ActiveMode.Boolean,false)
+press("ForgetStartup")
+eq(SecretStorage["text.1"].String,"")
+print("PASS: persistent secret storage, exact-site boot, Read Only/Active startup, retry and fail-closed behavior, ready/busy outputs, external recall, prior routing safeguards")

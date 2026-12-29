@@ -2,13 +2,13 @@
 
 Independent experimental Q-SYS plugin for managing Dante routing through the documented Dante Managed API. Not an Audinate or Q-SYS product.
 
-**Version 0.6.0 — development preview for Q-SYS Designer 10.5.2.** Includes eight named preset slots with expandable device rows, parent and channel checkboxes, and independent RX channel scopes, plus slot-specific preview and recall with readback, a global routing lock and external recall pins. Only Dante Director and simulated data are supported in this build. Live recall is experimental: test only with non-production devices.
+**Version 0.7.0 — development preview for Q-SYS Designer 10.5.2.** Includes eight named preset slots with expandable device rows, parent and channel checkboxes, and independent RX channel scopes, plus slot-specific preview and recall with readback, a global routing lock, external recall pins and opt-in persistent startup connection. Only Dante Director and simulated data are supported in this build. Live recall is experimental: test only with non-production devices.
 
 ## Install or update
 
 1. Download [Dante Routing Manager.qplug](dist/Dante%20Routing%20Manager.qplug) using the raw/download option (do not save the GitHub HTML page).
 2. Close Q-SYS Designer. Replace the old file in your Windows user Documents folder under `QSC\Q-Sys Designer\Plugins` (often `%USERPROFILE%\Documents\QSC\Q-Sys Designer\Plugins`). If Documents is redirected, use the actual Documents folder.
-3. Reopen Designer 10.5.2 and create a fresh blank test design. Drag **Dante Routing Manager** into the schematic from Schematic Elements > Plugins. The plugin header should say v0.6.0. Starting with a fresh design avoids relying on Designer component migration. If updating a saved v0.2 design, keep a backup: the plugin migrates schema-2 preset JSON as all-RX scope when Designer preserves the stored controls, but that Designer-level migration has not been tested.
+3. Reopen Designer 10.5.2 and create a fresh blank test design. Drag **Dante Routing Manager** into the schematic from Schematic Elements > Plugins. The plugin header should say v0.7.0. Starting with a fresh design avoids relying on Designer component migration. If updating a saved v0.2 design, keep a backup: the plugin migrates schema-2 preset JSON as all-RX scope when Designer preserves the stored controls, but that Designer-level migration has not been tested.
 4. Press F6 to emulate. There are three pages: Connection, Presets, and Recall.
 
 ## Test mock mode first
@@ -31,14 +31,24 @@ Independent experimental Q-SYS plugin for managing Dante routing through the doc
 4. Make one harmless routing change via Dante Controller on a test receiver. Use an API key authorized for routing changes for the recall test.
 5. Recall: click **Preview** on the intended slot row and inspect the proposed difference. Confirm that the only change(s) involve the intended receiver. Switch to **ACTIVE**, then click **Recall** on that row. Switch back to **READ ONLY** after testing.
 6. The plugin refreshes routing, aborts if a displayed preview for that slot is stale, writes only differing subscriptions on selected receiver(s), and reads back status. Check the result against Dante Controller. The verification confirms reported subscription state, **not audible signal**.
-7. Click **Reset / clear key** before saving/sharing the design and revoke the temporary key when done.
+7. Click **Disconnect** when done. If you saved a startup credential, click **Forget saved key** before sharing a design and revoke the credential when appropriate. Previous backups may still contain saved credentials.
 
-The key uses an unmasked temporary text field, clears on Connect and stays in Lua memory until Reset or restart. It is never stored in the preset slots. Do not save or share a design while the key is entered. No API headers or raw responses are logged. The API endpoint uses HTTPS and is fixed to Director.
+The key entry is unmasked and cleared on Connect. By default, the session key lives in Lua memory only; **Save current key + site** explicitly opts into persistence using a Q-SYS embedded Custom Controls component (see Q-SYS [Storing Secrets in Plugins](https://help.qsys.com/DeveloperHelp/Content/Code_Examples/Storing_Secrets_in_Plugins.htm)). This hides the key from normal plugin UI and pins, not from anyone who can extract design state; encryption at rest is not claimed. Protect the design, Core access, exports and backups, and use a dedicated least-privilege site-scoped API key. No API secret is stored in preset slots, logs, or source code. The API endpoint uses HTTPS and is fixed to Director.
+
+## Configure unattended startup
+
+1. Connect to Director with the dedicated key and select the intended site.
+2. Click **Save current key + site**. Confirm the displayed saved site. The default boot mode is Read Only.
+3. Optionally click **Boot: Read Only** to switch to **Boot: Active**. This is independent of the current mode at the top of the window. Saving a different key or site resets this preference to Read Only.
+4. Save/deploy the design and test a Core reboot (or stop/restart emulation first). The plugin uses the exact saved site ID, never the first available site. Active is enabled only after successful discovery and inventory read, and no preset is automatically recalled. Connection timeouts, HTTP 429 and 5xx errors retry with 5/15/30/60-second backoff; authentication/authorization or missing-site errors stop and remain Read Only.
+5. If using startup automation, expose **Routing Ready** (output) and optionally **Busy** (output). Routing Ready is high after a successful Director connection in Active mode and stays high during recall; Busy indicates requests or operations in progress. Gate external trigger logic on readiness and avoid issuing triggers while Busy is high. Early or busy triggers are ignored, not queued. Routing Ready is not a continuous reachability monitor; every recall still reads fresh routing.
+6. **Disconnect** clears only the in-memory session and cancels startup retries. **Reconnect saved** connects to the saved site using its boot mode. **Forget saved key** clears the stored entry and disconnects. Clearing does not remove credentials from previous design backups; rotate/revoke when necessary.
+7. Embedded storage and control pins are exercised in simulated tests, but actual Core reboot persistence and pin wiring require hands-on validation. Keep a backup before updating an existing plugin instance.
 
 ## Routing lock and recall control pins
 
-- **READ ONLY** is the default on startup, reset, reconnect and changing sites. It prevents both UI recall and pin-triggered recall; discovery, refresh, local preset editing, capture, and preview remain available. Mock Alternate is a simulation-only test tool and never writes to Dante.
-- **ACTIVE** permits routing changes and stays enabled until manually locked, reset, reconnect or site change. Switching back to Read Only during a recall prevents the next receiver write; requests already dispatched cannot be cancelled or undone. The plugin reports partial results and does not roll back.
+- **READ ONLY** is the default unless Boot Active was explicitly configured for the saved connection; manual connect, disconnect, and switching sites return to Read Only. It prevents both UI recall and pin-triggered recall; discovery, refresh, local preset editing, capture, and preview remain available. Mock Alternate is a simulation-only test tool and never writes to Dante.
+- **ACTIVE** permits routing changes and stays enabled until manually locked, disconnected, or a different site is selected. Reconnecting the saved site follows the saved boot mode. Switching back to Read Only during a recall prevents the next receiver write; requests already dispatched cannot be cancelled or undone. The plugin reports partial results and does not roll back.
 - On Recall, each of the eight rows has a Preview and Recall button. Preview reads only. Recall (UI or pin) performs a fresh preflight; if the current preview belongs to the same slot, it also checks for stale routing before writing. Without a preview, it calculates the current scoped diff and applies only changes. Busy triggers are ignored rather than queued.
 - In Designer, select the component and expose the desired **Recall Slot 01** through **Recall Slot 08** control pins (internal names `RecallSlot1` through `RecallSlot8`). Wire Q-SYS trigger outputs or logic to these inputs; each slot number remains bound to that preset regardless of the Presets editor's selection or preset name. No pin can enable Active mode. Actual Designer pin exposure/wiring needs a hands-on test.
 
@@ -52,7 +62,7 @@ The key uses an unmasked temporary text field, clears on Connect and stays in Lu
 - Recall sends one request per changed receiver in sequence; no operation is atomically applied across multiple devices. If a request fails, later writes stop, then verification reports the actual state. Partial changes are possible. No automatic rollback in this release.
 - A fresh readback retries four times for both assigned and cleared subscriptions. A response acknowledging a request is not proof of established audio. Live source changes can interrupt audio.
 - Mock mode never uses the network, and neither mock preset nor captures can be applied to Director.
-- No DDM support. Recall input pins require Active mode, an accessible matching site and a captured preset. Startup does not persist the API key or Active mode, so unattended recall after restart is not yet supported. Shared Audio Group and AES67/ST 2110 subscriptions are outside the documented Managed API's supported scope.
+- No DDM support. Recall input pins require Active mode, an accessible matching site and a captured preset. Unattended recall after startup requires a saved connection and Boot Active, with readiness gated logic. Shared Audio Group and AES67/ST 2110 subscriptions are outside the documented Managed API's supported scope.
 - Live HTTPS, actual Q-SYS UI rendering and design-storage behavior require hands-on testing. This release is not production-ready.
 
 ## Development
@@ -67,7 +77,7 @@ lua tests/run.lua
 - `src/preset.lua` — site/receiver/channel selection, capture, preflight, diff and readback verification
 - `src/runtime.lua` — state machine, JSON slot storage, HTTPS/GraphQL operations
 - `tools/build.py` — deterministic concatenation
-- `tests/run.lua` — mocked Q-SYS controls, JSON codec, HTTP client and timer, tests of parent/child checkbox scope, single-column expansion, subscription readouts and refresh, multi-receiver expansion and scroll viewport, slot-specific control pins and routing lock, v0.2 migration, independent selection, restore, scoped recall, preflight, mutation shape, explicit clear and partial failure
+- `tests/run.lua` — mocked Q-SYS controls, JSON codec, HTTP client and timer, tests of parent/child checkbox scope, single-column expansion, subscription readouts and refresh, multi-receiver expansion and scroll viewport, slot-specific control pins and routing lock, saved startup credentials, exact-site reconnect, retry, ready/busy outputs, v0.2 migration, independent selection, restore, scoped recall, preflight, mutation shape, explicit clear and partial failure
 
 GitHub Actions performs a rebuild, checks that the committed plugin is current, validates Lua syntax and runs the simulated integration test suite. Those tests do not exercise Q-SYS's actual rapidjson implementation, HTTP stack, UI, or Dante Director.
 

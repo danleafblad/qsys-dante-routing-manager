@@ -1,8 +1,8 @@
 -- Dante Routing Manager: independent Q-SYS control plugin.
 PluginInfo = {
   Name = "Dante Routing Manager",
-  Version = "0.6.0.0",
-  BuildVersion = "0.6.0.0",
+  Version = "0.7.0.0",
+  BuildVersion = "0.7.0.0",
   Id = "b562fc8e-3ff9-4ec6-9f72-cf5b8af1b269",
   Description = "Site-scoped Dante Director routing presets with selective receivers and RX channels",
   Author = "Dante Routing Manager contributors"
@@ -15,6 +15,11 @@ local PageNames = {"Connection", "Presets", "Recall"}
 function GetColor(props) return {40,87,115} end
 function GetPrettyName(props) return "Dante Routing Manager" end
 function GetProperties() return {} end
+-- Q-SYS documented embedded storage pattern for plugin secrets. Not a vault:
+-- stored control values are retained as part of design state.
+function GetComponents(props)
+  return {{Name="SecretStorage",Type="custom_controls",Properties={type_1=13,count_1=1}}}
+end
 function GetPages(props)
   local pages={}
   for _,name in ipairs(PageNames) do pages[#pages+1]={name=name} end
@@ -30,14 +35,17 @@ function GetControls(props)
   end
   for _,name in ipairs({"ApiKey","Site","Device","Channels","PresetSlot","PresetName",
       "CaptureRows","PreviewRows","ResultRows"}) do add(name,"Text") end
-  for _,name in ipairs({"Status","DeviceInfo","PresetInfo","CaptureInfo","PreviewInfo","ResultInfo","ReceiverPage"}) do
+  for _,name in ipairs({"Status","DeviceInfo","PresetInfo","CaptureInfo","PreviewInfo","ResultInfo","ReceiverPage","StartupInfo"}) do
     add(name,"Indicator",{IndicatorType="Text"})
   end
   for _,name in ipairs({"Connect","Mock","Reset","Refresh","MockAlternate","PrevReceiverPage","NextReceiverPage",
-      "IncludeAll","ClearSelection","ClearSlot","Capture","ScrollUp","ScrollDown"}) do
+      "IncludeAll","ClearSelection","ClearSlot","Capture","ScrollUp","ScrollDown","SaveStartup","ForgetStartup","ReconnectSaved"}) do
     add(name,"Button",{ButtonType="Trigger"})
   end
   add("ActiveMode","Button",{ButtonType="Toggle"})
+  add("StartupActive","Button",{ButtonType="Toggle"})
+  add("RoutingReady","Indicator",{IndicatorType="Led",UserPin=true,PinStyle="Output"})
+  add("Busy","Indicator",{IndicatorType="Led",UserPin=true,PinStyle="Output"})
   for i=1,SLOT_COUNT do
     add("RecallName"..i,"Indicator",{IndicatorType="Text"})
     add("RecallState"..i,"Indicator",{IndicatorType="Text"})
@@ -77,7 +85,7 @@ function GetControlLayout(props)
   local function readout(name,x,y,w,h)
     field(name,x,y,w,h,"Text",true); layout[name].WordWrap=true
   end
-  label("Dante Routing Manager | v0.6.0",16,10,548,28,19)
+  label("Dante Routing Manager | v0.7.0",16,10,548,28,19)
   button("ActiveMode","READ ONLY",570,8,224,true)
   layout.ActiveMode.UnlinkOffColor=true
   layout.ActiveMode.OffColor={40,95,120}
@@ -85,21 +93,33 @@ function GetControlLayout(props)
   readout("Status",16,42,778,48)
   local page=(props and props.page_index and props.page_index.Value) or 1
   if page==1 then
-    label("Director API key (temporary; cleared when connecting)",16,100,778,18)
+    label("Director API key (entry cleared on Connect)",16,100,778,18)
     field("ApiKey",16,122,778,27)
     button("Connect","Connect to Director",16,158,200)
     button("Mock","Load mock data",226,158,165)
-    button("Reset","Reset / clear key",401,158,160)
-    label("Site",16,202,778,18)
-    field("Site",16,224,600,30,"ComboBox")
-    button("Refresh","Refresh devices",626,224,168)
-    label("Device",16,267,778,18)
-    field("Device",16,289,778,28,"ComboBox")
-    readout("DeviceInfo",16,324,778,48)
-    label("Channel inventory and current subscriptions",16,382,778,20)
-    field("Channels",16,406,778,285,"ListBox")
-    button("MockAlternate","Simulate alternate routing (mock only)",16,702,330)
-    label("Use Presets to capture routing and Recall to preview/apply it.",16,743,778,25)
+    button("Reset","Disconnect",401,158,160)
+    label("Startup connection",16,202,778,18,14)
+    readout("StartupInfo",16,224,778,48)
+    button("SaveStartup","Save current key + site",16,280,203)
+    button("ReconnectSaved","Reconnect saved",229,280,165)
+    button("ForgetStartup","Forget saved key",404,280,170)
+    button("StartupActive","Boot: Read Only",584,280,210,true)
+    label("Saved credentials are part of the design state. Protect design files.",16,318,778,20)
+    label("Routing ready",16,346,94,20)
+    layout.RoutingReady={Style="Led",PrettyName="Routing Ready",Position={117,346},Size={18,18},
+      Color={40,170,85},OffColor={75,75,75},UnlinkOffColor=true}
+    label("Busy",160,346,42,20)
+    layout.Busy={Style="Led",PrettyName="Busy",Position={207,346},Size={18,18},
+      Color={220,130,40},OffColor={75,75,75},UnlinkOffColor=true}
+    label("Site",16,378,778,18)
+    field("Site",16,400,600,30,"ComboBox")
+    button("Refresh","Refresh devices",626,400,168)
+    label("Device",16,441,778,18)
+    field("Device",16,463,778,28,"ComboBox")
+    readout("DeviceInfo",16,498,778,48)
+    label("Channel inventory and current subscriptions",16,556,778,20)
+    field("Channels",16,580,778,253,"ListBox")
+    button("MockAlternate","Simulate alternate routing (mock only)",16,843,330)
   elseif page==2 then
     label("Preset slot",16,102,275,18)
     label("Preset name",310,102,484,18)
