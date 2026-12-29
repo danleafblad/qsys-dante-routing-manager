@@ -1,14 +1,17 @@
 -- Dante Routing Manager: independent Q-SYS control plugin.
 PluginInfo = {
   Name = "Dante Routing Manager",
-  Version = "0.3.0.0",
-  BuildVersion = "0.3.0.0",
+  Version = "0.4.0.0",
+  BuildVersion = "0.4.0.0",
   Id = "b562fc8e-3ff9-4ec6-9f72-cf5b8af1b269",
   Description = "Site-scoped Dante Director routing presets with selective receivers and RX channels",
   Author = "Dante Routing Manager contributors"
 }
 local SLOT_COUNT = 8
-local RECEIVER_ROWS = 8
+local DEVICE_PAGE_SIZE = 6
+local CHANNEL_PAGE_SIZE = 12
+-- Maximum visible rows: device headers, one expanded channel page, navigation.
+local RECEIVER_ROWS = DEVICE_PAGE_SIZE + math.ceil(CHANNEL_PAGE_SIZE/2) + 1
 local PageNames = {"Connection", "Presets", "Recall"}
 
 function GetColor(props) return {40,87,115} end
@@ -40,7 +43,15 @@ function GetControls(props)
   for i=1,RECEIVER_ROWS do
     add("IncludeReceiver"..i,"Button",{ButtonType="Toggle"})
     add("ReceiverName"..i,"Indicator",{IndicatorType="Text"})
-    add("ReceiverChannels"..i,"Text")
+    add("ReceiverSummary"..i,"Indicator",{IndicatorType="Text"})
+    add("ExpandReceiver"..i,"Button",{ButtonType="Trigger"})
+    add("IncludeChannel"..i,"Button",{ButtonType="Toggle"})
+    add("ChannelName"..i,"Indicator",{IndicatorType="Text"})
+    add("IncludeChannelRight"..i,"Button",{ButtonType="Toggle"})
+    add("ChannelNameRight"..i,"Indicator",{IndicatorType="Text"})
+    add("PrevChannelPage"..i,"Button",{ButtonType="Trigger"})
+    add("NextChannelPage"..i,"Button",{ButtonType="Trigger"})
+    add("ChannelPageInfo"..i,"Indicator",{IndicatorType="Text"})
   end
   -- One hidden persistent text control per slot; no API credentials in these stores.
   for i=1,SLOT_COUNT do add("PresetData"..i,"Text") end
@@ -65,7 +76,7 @@ function GetControlLayout(props)
   local function readout(name,x,y,w,h)
     field(name,x,y,w,h,"Text",true); layout[name].WordWrap=true
   end
-  label("Dante Routing Manager | v0.3.0",16,10,778,28,19)
+  label("Dante Routing Manager | v0.4.0",16,10,778,28,19)
   readout("Status",16,42,778,48)
   local page=(props and props.page_index and props.page_index.Value) or 1
   if page==1 then
@@ -92,28 +103,43 @@ function GetControlLayout(props)
     readout("PresetInfo",16,160,778,45)
     if page==2 then
       label("Include",16,216,56,18)
-      label("Receiving device",78,216,405,18)
-      label("RX channel selection",490,216,304,18)
-      for i=1,RECEIVER_ROWS do
-        local y=238+(i-1)*32
-        local name="IncludeReceiver"..i
+      label("Receiving device / RX channels",78,216,430,18)
+      label("Channels",520,216,165,18)
+      local function checkbox(name,x,y)
         layout[name]={Style="Button",ButtonStyle="Toggle",ButtonVisualStyle="Flat",
-          Legend="",Position={28,y},Size={26,26},FontSize=16,Color={40,120,85},
+          Legend="",Position={x,y},Size={23,23},FontSize=15,Color={40,120,85},
           UnlinkOffColor=true,OffColor={100,100,100},StrokeColor={70,70,70},
           StrokeWidth=1,CornerRadius=3,TextColor={255,255,255}}
-        field("ReceiverName"..i,78,y,405,26,"Text",true)
-        field("ReceiverChannels"..i,490,y,304,26,"ComboBox")
       end
-      button("PrevReceiverPage","Previous",16,500,105)
-      readout("ReceiverPage",131,500,210,32)
-      button("NextReceiverPage","Next",351,500,105)
-      button("IncludeAll","Include all RX",466,500,155)
-      button("ClearSelection","Clear selection",631,500,163)
-      button("Capture","Capture selected routing",16,540,225)
-      readout("CaptureInfo",251,540,406,40)
-      button("ClearSlot","Clear slot",667,540,127)
-      label("Saved receiver assignments (including explicitly unassigned RX)",16,589,778,18)
-      field("CaptureRows",16,612,778,150,"ListBox")
+      local function smallButton(name,legend,x,y,w)
+        layout[name]={Style="Button",ButtonStyle="Trigger",ButtonVisualStyle="Flat",
+          Legend=legend,Position={x,y},Size={w,23},FontSize=11,
+          Color={40,87,115},TextColor={255,255,255}}
+      end
+      for i=1,RECEIVER_ROWS do
+        local y=238+(i-1)*26
+        checkbox("IncludeReceiver"..i,28,y)
+        field("ReceiverName"..i,78,y,430,23,"Text",true)
+        field("ReceiverSummary"..i,520,y,165,23,"Text",true)
+        smallButton("ExpandReceiver"..i,"Expand",695,y,99)
+        checkbox("IncludeChannel"..i,77,y)
+        field("ChannelName"..i,110,y,308,23,"Text",true)
+        checkbox("IncludeChannelRight"..i,437,y)
+        field("ChannelNameRight"..i,470,y,324,23,"Text",true)
+        smallButton("PrevChannelPage"..i,"Prev RX",78,y,94)
+        field("ChannelPageInfo"..i,182,y,280,23,"Text",true)
+        smallButton("NextChannelPage"..i,"Next RX",472,y,94)
+      end
+      button("PrevReceiverPage","Previous",16,582,105)
+      readout("ReceiverPage",131,582,210,30)
+      button("NextReceiverPage","Next",351,582,105)
+      button("IncludeAll","Include all RX",466,582,155)
+      button("ClearSelection","Clear selection",631,582,163)
+      button("Capture","Capture selected routing",16,620,225)
+      readout("CaptureInfo",251,620,406,40)
+      button("ClearSlot","Clear slot",667,620,127)
+      label("Saved receiver assignments (including explicitly unassigned RX)",16,667,778,18)
+      field("CaptureRows",16,691,778,120,"ListBox")
     else
       label("Review the proposed changes before applying. Live recall must be armed.",16,216,778,20)
       button("Preview","Preview recall",16,246,175)

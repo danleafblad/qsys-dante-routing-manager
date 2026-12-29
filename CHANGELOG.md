@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 — Expandable channel checkboxes
+- Replaced channel dropdowns with inline expandable channel checkbox rows.
+- Parent checkbox selects all RX; mixed state displays a dash; unchecking the last child excludes the parent.
+- Expand an unchecked device to select only the desired channels.
+- Six device headers per page, up to twelve channel checkboxes in two columns per expanded page.
+- Retains the v0.3 storage schema and scoped recall behavior.
+- Added tests covering expansion/collapse, mixed/all/none states, right-column toggles and paging.
+
 ## 0.3.0 — Device checkboxes and receive-channel scopes
 - Replaced receiver list/toggle action with checkbox-style per-device controls and paginated rows.
 - Each included device has a channel dropdown with all, clear and individual RX toggles.

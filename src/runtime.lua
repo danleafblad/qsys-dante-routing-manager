@@ -23,8 +23,9 @@ if Controls then
   local loadedSite,mockInventory=nil,nil
   local pending,operation,generation=false,nil,0
   local slots,slotLabels,slotIndex={}, {}, 1
-  local receiverRows,channelActions,preview={}, {}, nil
+  local renderRows,preview={},nil
   local receiverPage,receiverPageCount=1,1
+  local expandedReceiver,channelPage,channelPageCount=nil,1,1
 
   local function status(s) Controls.Status.String=s end
   local function choices(c,items,selection)
@@ -65,12 +66,20 @@ if Controls then
     Controls.PrevReceiverPage.IsDisabled=busy or not allowed or receiverPage<=1
     Controls.NextReceiverPage.IsDisabled=busy or not allowed or receiverPage>=receiverPageCount
     for i=1,RECEIVER_ROWS do
-      local d=receiverRows[i]
-      local included=d and p and Preset.isSelected(p,d.id)
-      Controls["IncludeReceiver"..i].IsDisabled=not allowed or not d or
-        (not Model.availableReceiver(d) and not included)
-      Controls["ReceiverChannels"..i].IsDisabled=not allowed or not d or not included or
-        not Model.availableReceiver(d)
+      local r=renderRows[i]
+      local header=r and r.kind=="device"
+      local channel=r and r.kind=="channel"
+      local nav=r and r.kind=="nav"
+      local included=header and p and Preset.isSelected(p,r.device.id)
+      Controls["IncludeReceiver"..i].IsDisabled=not allowed or not header or
+        (not Model.availableReceiver(r.device) and not included)
+      Controls["ExpandReceiver"..i].IsDisabled=not allowed or not header
+      Controls["IncludeChannel"..i].IsDisabled=not allowed or not channel or
+        not Model.availableReceiver(r.device)
+      Controls["IncludeChannelRight"..i].IsDisabled=not allowed or not channel or
+        not r.rxRight or not Model.availableReceiver(r.device)
+      Controls["PrevChannelPage"..i].IsDisabled=not allowed or not nav or channelPage<=1
+      Controls["NextChannelPage"..i].IsDisabled=not allowed or not nav or channelPage>=channelPageCount
     end
     Controls.IncludeAll.IsDisabled=not allowed
     Controls.ClearSelection.IsDisabled=not allowed or #p.selection==0
@@ -90,8 +99,37 @@ if Controls then
     choices(Controls.PresetSlot,slotLabels,slotLabels[slotIndex])
   end
 
+  local function validChannels(d)
+    local list={}
+    for _,rx in ipairs(d.rx) do
+      if type(rx.index)=="number" and rx.index>=1 and rx.index%1==0 then
+        list[#list+1]=rx
+      end
+    end
+    return list
+  end
+
+  local function scopeState(p,d)
+    if not Preset.isSelected(p,d.id) then return "none",0 end
+    local scope=p.channelScopes[d.id]
+    if not scope then return "all",#d.rx end
+    local count=#scope
+    if count==0 then return "none",0 end
+    if count==#d.rx then
+      local all=true
+      for _,rx in ipairs(d.rx) do
+        if not Preset.channelIncluded(p,d.id,rx.index) then all=false; break end
+      end
+      if all then return "all",count end
+    end
+    return "partial",count
+  end
+
+  -- Q-SYS control layout is static; a pool of rows is rendered as device,
+  -- channel, or paging rows. Expanded channels appear immediately below their
+  -- receiver and the following device rows shift down.
   local function refreshReceiverRows(p)
-    receiverRows={}; channelActions={}
+    renderRows={}
     local available,unknown={},0
     if canEdit(p) then
       for _,d in ipairs(inventory) do
@@ -99,47 +137,80 @@ if Controls then
         elseif not d.rxKnown then unknown=unknown+1 end
       end
     end
-    receiverPageCount=math.max(1,math.ceil(#available/RECEIVER_ROWS))
+    receiverPageCount=math.max(1,math.ceil(#available/DEVICE_PAGE_SIZE))
     receiverPage=math.max(1,math.min(receiverPage,receiverPageCount))
     Controls.ReceiverPage.String=string.format("Page %d / %d | %d receivers",receiverPage,receiverPageCount,#available)
-    for i=1,RECEIVER_ROWS do
-      local d=available[(receiverPage-1)*RECEIVER_ROWS+i]
-      receiverRows[i]=d
-      local toggle=Controls["IncludeReceiver"..i]
-      local dropdown=Controls["ReceiverChannels"..i]
-      local name=Controls["ReceiverName"..i]
-      local included=d and Preset.isSelected(p,d.id) or false
-      toggle.Boolean=included
-      toggle.Legend=included and "✓" or ""
-      local present=d~=nil
-      toggle.IsInvisible=not present
-      dropdown.IsInvisible=not present
-      name.IsInvisible=not present
-      channelActions[i]={}
-      if present then
-        name.String=d.name.." | "..#d.rx.." RX | "..d.connectivity
-        if not included then
-          choices(dropdown,{"Not included"},"Not included")
-        else
-          local scope=p.channelScopes[d.id]
-          local summary=scope and string.format("Custom (%d / %d RX)",#scope,#d.rx)
-            or string.format("All RX channels (%d)",#d.rx)
-          local items={summary,"Select all RX channels","Clear RX selection"}
-          local actions={[items[2]]="all",[items[3]]="none"}
-          for _,rx in ipairs(d.rx) do
-            if type(rx.index)=="number" and rx.index>=1 and rx.index%1==0 then
-              local selected=Preset.channelIncluded(p,d.id,rx.index)
-              local text=string.format("%s RX %d | %s",selected and "[x]" or "[ ]",rx.index,
-                type(rx.name)=="string" and rx.name or "(unnamed)")
-              items[#items+1]=text
-              actions[text]=rx.index
-            end
-          end
-          channelActions[i]=actions
-          choices(dropdown,items,summary)
+    local first=(receiverPage-1)*DEVICE_PAGE_SIZE+1
+    local last=math.min(receiverPage*DEVICE_PAGE_SIZE,#available)
+    local expandedOnPage=false
+    for index=first,last do
+      local d=available[index]
+      renderRows[#renderRows+1]={kind="device",device=d}
+      if d.id==expandedReceiver then
+        expandedOnPage=true
+        local channels=validChannels(d)
+        channelPageCount=math.max(1,math.ceil(#channels/CHANNEL_PAGE_SIZE))
+        channelPage=math.max(1,math.min(channelPage,channelPageCount))
+        local start=(channelPage-1)*CHANNEL_PAGE_SIZE+1
+        local stop=math.min(channelPage*CHANNEL_PAGE_SIZE,#channels)
+        for n=start,stop,2 do
+          renderRows[#renderRows+1]={kind="channel",device=d,rx=channels[n],
+            rxRight=n+1<=stop and channels[n+1] or nil}
         end
-      else
-        name.String=""; choices(dropdown,{})
+        if channelPageCount>1 then
+          renderRows[#renderRows+1]={kind="nav",device=d,start=start,stop=stop,total=#channels}
+        end
+      end
+    end
+    if not expandedOnPage then expandedReceiver=nil; channelPage=1; channelPageCount=1 end
+
+    for i=1,RECEIVER_ROWS do
+      local r=renderRows[i]
+      local header=r and r.kind=="device"
+      local channel=r and r.kind=="channel"
+      local nav=r and r.kind=="nav"
+      local toggle=Controls["IncludeReceiver"..i]
+      local name=Controls["ReceiverName"..i]
+      local summary=Controls["ReceiverSummary"..i]
+      local expand=Controls["ExpandReceiver"..i]
+      local rxToggle=Controls["IncludeChannel"..i]
+      local rxName=Controls["ChannelName"..i]
+      local rightToggle=Controls["IncludeChannelRight"..i]
+      local rightName=Controls["ChannelNameRight"..i]
+      local prev=Controls["PrevChannelPage"..i]
+      local nextPage=Controls["NextChannelPage"..i]
+      local pageInfo=Controls["ChannelPageInfo"..i]
+      toggle.IsInvisible=not header; name.IsInvisible=not header
+      summary.IsInvisible=not header; expand.IsInvisible=not header
+      rxToggle.IsInvisible=not channel; rxName.IsInvisible=not channel
+      rightToggle.IsInvisible=not channel or not r.rxRight
+      rightName.IsInvisible=not channel or not r.rxRight
+      prev.IsInvisible=not nav; nextPage.IsInvisible=not nav; pageInfo.IsInvisible=not nav
+      toggle.Boolean=false; toggle.Legend=""; name.String=""; summary.String=""
+      rxToggle.Boolean=false; rxToggle.Legend=""; rxName.String=""; pageInfo.String=""
+      rightToggle.Boolean=false; rightToggle.Legend=""; rightName.String=""
+      if header then
+        local d=r.device
+        local state,count=scopeState(p,d)
+        toggle.Boolean=state=="all"
+        toggle.Legend=state=="all" and "✓" or (state=="partial" and "−" or "")
+        name.String=d.name.." | "..d.connectivity
+        summary.String=string.format("%d / %d RX",count,#d.rx)
+        expand.Legend=d.id==expandedReceiver and "Collapse" or "Expand"
+      elseif channel then
+        local d=r.device
+        local function drawChannel(rx,toggle,label)
+          if not rx then return end
+          local included=Preset.isSelected(p,d.id) and Preset.channelIncluded(p,d.id,rx.index)
+          toggle.Boolean=included
+          toggle.Legend=included and "✓" or ""
+          label.String=string.format("RX %d | %s",rx.index,
+            type(rx.name)=="string" and rx.name or "(unnamed)")
+        end
+        drawChannel(r.rx,rxToggle,rxName)
+        drawChannel(r.rxRight,rightToggle,rightName)
+      elseif nav then
+        pageInfo.String=string.format("RX %d–%d of %d",r.start,r.stop,r.total)
       end
     end
     return unknown
@@ -374,6 +445,7 @@ if Controls then
   Controls.PresetSlot.EventHandler=function()
     if locked() then return end
     for i,label in ipairs(slotLabels) do if label==Controls.PresetSlot.String then slotIndex=i; break end end
+    expandedReceiver=nil; channelPage=1
     invalidatePreview(); refreshPresetUI()
   end
   Controls.PresetName.EventHandler=function()
@@ -396,60 +468,97 @@ if Controls then
 
   Controls.PrevReceiverPage.EventHandler=function()
     if locked() or receiverPage<=1 then return end
-    receiverPage=receiverPage-1; refreshPresetUI()
+    receiverPage=receiverPage-1; expandedReceiver=nil; channelPage=1; refreshPresetUI()
   end
   Controls.NextReceiverPage.EventHandler=function()
     if locked() or receiverPage>=receiverPageCount then return end
-    receiverPage=receiverPage+1; refreshPresetUI()
+    receiverPage=receiverPage+1; expandedReceiver=nil; channelPage=1; refreshPresetUI()
+  end
+
+  local function editScope(nextPreset)
+    invalidatePreview()
+    if nextPreset and savePreset(nextPreset) then
+      status("Device/channel selection saved. Capture routing to update this preset.")
+    else refreshPresetUI() end
+  end
+
+  local function idsWith(p,id,include)
+    local ids={}
+    for _,existing in ipairs(p.selection) do
+      if existing~=id then ids[#ids+1]=existing end
+    end
+    if include then ids[#ids+1]=id end
+    return ids
   end
 
   for i=1,RECEIVER_ROWS do
     local row=i
-    Controls["IncludeReceiver"..row].EventHandler=function(control)
-      local d,p=receiverRows[row],currentPreset()
-      if locked() or not d or not canEdit(p) then return end
+    Controls["IncludeReceiver"..row].EventHandler=function()
+      local r,p=renderRows[row],currentPreset()
+      if locked() or not r or r.kind~="device" or not canEdit(p) then return end
+      local d=r.device
       local include=Controls["IncludeReceiver"..row].Boolean
-      local was=Preset.isSelected(p,d.id)
-      if include==was then return end
       if include and not Model.availableReceiver(d) then
         refreshPresetUI(); status("Receiver is not currently available."); return
       end
-      local ids={}
-      for _,id in ipairs(p.selection) do if id~=d.id then ids[#ids+1]=id end end
-      if include then ids[#ids+1]=d.id end
-      changeSelection(ids,false)
+      -- Mixed checkboxes are displayed with a dash and select all on click.
+      -- Unchecking an all-selected parent excludes every channel on that device.
+      if include then
+        local nextPreset=Preset.withSelection(p,idsWith(p,d.id,true),loadedSite,mode,false)
+        editScope(Preset.withChannels(nextPreset,d.id,nil))
+      else
+        changeSelection(idsWith(p,d.id,false),false)
+      end
     end
 
-    Controls["ReceiverChannels"..row].EventHandler=function()
-      local d,p=receiverRows[row],currentPreset()
-      if locked() or not d or not canEdit(p) or not Preset.isSelected(p,d.id) or not Model.availableReceiver(d) then return end
-      local dropdown=Controls["ReceiverChannels"..row]
-      local action=channelActions[row][dropdown.String]
-      if not action then refreshPresetUI(); return end
-      local indices
-      if action=="all" then indices=nil
-      elseif action=="none" then indices={}
-      else
-        -- Preserve previously selected RX indexes even if a device temporarily
-        -- stops advertising one: capture will then fail instead of silently omitting it.
-        indices={}
+    Controls["ExpandReceiver"..row].EventHandler=function()
+      local r,p=renderRows[row],currentPreset()
+      if locked() or not r or r.kind~="device" or not canEdit(p) then return end
+      if expandedReceiver==r.device.id then expandedReceiver=nil else expandedReceiver=r.device.id end
+      channelPage=1; refreshPresetUI()
+    end
+
+    local function channelClick(right)
+      local r,p=renderRows[row],currentPreset()
+      if locked() or not r or r.kind~="channel" or not canEdit(p)
+          or not Model.availableReceiver(r.device) then return end
+      local rx=right and r.rxRight or r.rx
+      if right and not r.rxRight then return end
+      local d,index=r.device,rx.index
+      local control=Controls[(right and "IncludeChannelRight" or "IncludeChannel")..row]
+      local include=control.Boolean
+      local already=Preset.isSelected(p,d.id)
+      local existing={}
+      if already then
         local scope=p.channelScopes[d.id]
-        local existing={}
         if scope then
-          for _,index in ipairs(scope) do existing[index]=true end
+          for _,n in ipairs(scope) do existing[n]=true end
         else
-          for _,rx in ipairs(d.rx) do
-            if type(rx.index)=="number" and rx.index>=1 and rx.index%1==0 then existing[rx.index]=true end
-          end
+          for _,item in ipairs(validChannels(d)) do existing[item.index]=true end
         end
-        existing[action]=not existing[action]
-        for index,selected in pairs(existing) do if selected then indices[#indices+1]=index end end
       end
-      invalidatePreview()
-      local nextPreset=Preset.withChannels(p,d.id,indices)
-      if nextPreset and savePreset(nextPreset) then
-        status("Channel selection saved. Capture routing to update this preset.")
-      else refreshPresetUI() end
+      existing[index]=include
+      local indices={}
+      for n,selected in pairs(existing) do if selected then indices[#indices+1]=n end end
+      if #indices==0 then
+        changeSelection(idsWith(p,d.id,false),false)
+      else
+        local nextPreset=Preset.withSelection(p,idsWith(p,d.id,true),loadedSite,mode,false)
+        editScope(Preset.withChannels(nextPreset,d.id,indices))
+      end
+    end
+    Controls["IncludeChannel"..row].EventHandler=function() channelClick(false) end
+    Controls["IncludeChannelRight"..row].EventHandler=function() channelClick(true) end
+
+    Controls["PrevChannelPage"..row].EventHandler=function()
+      local r=renderRows[row]
+      if locked() or not r or r.kind~="nav" or channelPage<=1 then return end
+      channelPage=channelPage-1; refreshPresetUI()
+    end
+    Controls["NextChannelPage"..row].EventHandler=function()
+      local r=renderRows[row]
+      if locked() or not r or r.kind~="nav" or channelPage>=channelPageCount then return end
+      channelPage=channelPage+1; refreshPresetUI()
     end
   end
   Controls.IncludeAll.EventHandler=function()

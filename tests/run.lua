@@ -39,7 +39,7 @@ local function tick()
 end
 
 dofile("dist/Dante Routing Manager.qplug")
-eq(PluginInfo.Version,"0.3.0.0")
+eq(PluginInfo.Version,"0.4.0.0")
 for _,def in ipairs(GetControls({})) do
   assert(not definitions[def.Name],"Duplicate control")
   definitions[def.Name]=def
@@ -73,7 +73,7 @@ end
 local function slot(n) selectChoice("PresetSlot",Controls.PresetSlot.Choices[n]) end
 local function name(s) selectChoice("PresetName",s) end
 local function receiverRow(fragment)
-  for i=1,8 do
+  for i=1,13 do
     if Controls["ReceiverName"..i].String:find(fragment,1,true) then return i end
   end
   error("Receiver row not found: "..fragment)
@@ -83,9 +83,37 @@ local function toggle(fragment)
   local c=Controls["IncludeReceiver"..i]
   c.Boolean=not c.Boolean; press("IncludeReceiver"..i)
 end
-local function setChannel(fragment,channelFragment)
-  local i=receiverRow(fragment)
-  selectContains("ReceiverChannels"..i,channelFragment)
+local function expand(fragment)
+  local row=receiverRow(fragment)
+  press("ExpandReceiver"..row)
+end
+local function ensureExpanded(fragment)
+  local row=receiverRow(fragment)
+  if Controls["ExpandReceiver"..row].Legend~="Collapse" then expand(fragment) end
+end
+local function channelRow(fragment,index)
+  ensureExpanded(fragment)
+  local start=receiverRow(fragment)+1
+  local prefix="RX "..index.." |"
+  for i=start,13 do
+    if Controls["ReceiverName"..i].String~="" then break end
+    if Controls["ChannelName"..i].String:sub(1,#prefix)==prefix then return i,"IncludeChannel" end
+    if Controls["ChannelNameRight"..i].String:sub(1,#prefix)==prefix then return i,"IncludeChannelRight" end
+  end
+  error("Channel not visible: "..fragment.." RX "..index)
+end
+local function setChannel(fragment,index,state)
+  local i,kind=channelRow(fragment,index)
+  local control=Controls[kind..i]
+  if control.Boolean~=state then
+    control.Boolean=state; press(kind..i)
+  end
+end
+local function navRow()
+  for i=1,13 do
+    if Controls["ChannelPageInfo"..i].String~="" then return i end
+  end
+  error("Channel navigation missing")
 end
 local function respond(code,reply)
   local request=table.remove(pending,1)
@@ -109,6 +137,12 @@ noHttp()
 eq(Controls.Site.String,"Home test site")
 eq(#Controls.Device.Choices,5)
 contains(Controls.ReceiverPage.String,"2 receivers")
+eq(receiverRow("Demo Receiver"),2)
+expand("Demo Lobby")
+eq(receiverRow("Demo Receiver"),3)
+eq(Controls["IncludeChannel"..(receiverRow("Demo Lobby")+1)].Boolean,false)
+expand("Demo Lobby")
+eq(receiverRow("Demo Receiver"),2)
 eq(Controls.Capture.IsDisabled,true)
 name("Auditorium")
 toggle("Demo Receiver")
@@ -170,17 +204,25 @@ eq(Controls.Capture.IsDisabled,true)
 selectChoice("Site","Home test site")
 eq(Controls.Preview.IsDisabled,false)
 
--- A device checkbox includes every RX initially. Build a subset from zero.
+-- Parent checkbox selects all. Expand and uncheck individual RX.
 slot(5); name("Only RX 1 and 4")
 toggle("Demo Receiver")
 local demoRow=receiverRow("Demo Receiver")
-eq(Controls["ReceiverChannels"..demoRow].String,"All RX channels (4)")
-setChannel("Demo Receiver","Clear RX selection")
-eq(Controls.Capture.IsDisabled,true)
-setChannel("Demo Receiver","[ ] RX 1")
-setChannel("Demo Receiver","[ ] RX 4")
-eq(Controls["ReceiverChannels"..demoRow].String,"Custom (2 / 4 RX)")
+eq(Controls["ReceiverSummary"..demoRow].String,"4 / 4 RX")
+eq(Controls["IncludeReceiver"..demoRow].Legend,"✓")
+ensureExpanded("Demo Receiver")
+eq((channelRow("Demo Receiver",1)),demoRow+1)
+local row4,kind4=channelRow("Demo Receiver",4)
+eq(Controls[kind4..row4].Boolean,true)
+setChannel("Demo Receiver",2,false)
+setChannel("Demo Receiver",3,false)
+eq(Controls["ReceiverSummary"..demoRow].String,"2 / 4 RX")
+eq(Controls["IncludeReceiver"..demoRow].Legend,"−")
 eq(Controls.Capture.IsDisabled,false)
+-- Collapse does not change the selection.
+expand("Demo Receiver")
+eq(Controls["ExpandReceiver"..demoRow].Legend,"Expand")
+eq(Controls["ReceiverSummary"..demoRow].String,"2 / 4 RX")
 press("Capture")
 contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 contains(Controls.CaptureRows.Choices[2],"RX 4")
@@ -203,9 +245,9 @@ Controls.PresetData8.String=require("rapidjson").encode(old)
 restart(); press("Mock"); slot(8)
 contains(Controls.PresetName.String,"Migrated Lobby")
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
-eq(Controls["ReceiverChannels"..receiverRow("Demo Lobby")].String,"All RX channels (1)")
+eq(Controls["ReceiverSummary"..receiverRow("Demo Lobby")].String,"1 / 1 RX")
 slot(5)
-eq(Controls["ReceiverChannels"..receiverRow("Demo Receiver")].String,"Custom (2 / 4 RX)")
+eq(Controls["ReceiverSummary"..receiverRow("Demo Receiver")].String,"2 / 4 RX")
 contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 
 -- Live data fixtures. The selected receiver has two channels, one explicitly unassigned.
@@ -314,9 +356,11 @@ contains(Controls.Status.String,"Incomplete recall")
 -- Real request shape with only one channel selected; unrelated RX metadata
 -- can change while the preview is open without writing that channel.
 slot(6); name("Selective live")
-toggle("House Receiver")
-setChannel("House Receiver","Clear RX selection")
-setChannel("House Receiver","[ ] RX 1")
+-- Expand an unchecked device and select just one channel.
+ensureExpanded("House Receiver")
+setChannel("House Receiver",1,true)
+eq(Controls["ReceiverSummary"..receiverRow("House Receiver")].String,"1 / 2 RX")
+eq(Controls["IncludeReceiver"..receiverRow("House Receiver")].Legend,"−")
 press("Capture")
 deviceReply("Source A","","Source A")
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
@@ -337,8 +381,10 @@ noHttp()
 press("Refresh")
 deviceReply("Source A","Source B","Source B",function(raw)
   for i=1,10 do
+    local rx={}
+    for j=1,(i==10 and 24 or 1) do rx[#rx+1]={index=j,name="Input "..j,status="NONE"} end
     raw[#raw+1]={id="extra-"..i,name=string.format("ZZ Extra %02d",i),status={connectivity="OK"},
-      rxChannels={{index=1,name="Input",status="NONE"}},txChannels={}}
+      rxChannels=rx,txChannels={}}
   end
 end)
 slot(7); contains(Controls.ReceiverPage.String,"Page 1 / 2")
@@ -347,6 +393,28 @@ toggle("ZZ Extra 10")
 contains(Controls.PresetInfo.String,"1 selected")
 local stored=payloads[Controls.PresetData7.String]
 eq(stored.selection[1],"extra-10")
+ensureExpanded("ZZ Extra 10")
+contains(Controls["ChannelPageInfo"..navRow()].String,"1–12 of 24")
+press("NextChannelPage"..navRow())
+contains(Controls["ChannelPageInfo"..navRow()].String,"13–24 of 24")
+setChannel("ZZ Extra 10",24,false)
+eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"23 / 24 RX")
+eq(#payloads[Controls.PresetData7.String].channelScopes["extra-10"],23)
+press("PrevChannelPage"..navRow())
+contains(Controls["ChannelPageInfo"..navRow()].String,"1–12 of 24")
+-- Mixed parent click selects all; next click clears all.
+toggle("ZZ Extra 10")
+eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"24 / 24 RX")
+eq(payloads[Controls.PresetData7.String].channelScopes["extra-10"],nil)
+toggle("ZZ Extra 10")
+eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"0 / 24 RX")
+eq(Controls.Capture.IsDisabled,true)
+-- Select one from an unchecked device; last uncheck excludes the parent.
+setChannel("ZZ Extra 10",1,true)
+eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"1 / 24 RX")
+setChannel("ZZ Extra 10",1,false)
+eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"0 / 24 RX")
+eq(Controls.Capture.IsDisabled,true)
 press("PrevReceiverPage"); contains(Controls.ReceiverPage.String,"Page 1 / 2")
 eq(Controls.NextReceiverPage.IsDisabled,false)
 press("Reset")
@@ -361,4 +429,4 @@ contains(Controls.Status.String,"Invalid JSON")
 Controls.ApiKey.String="bad-key"
 press("Connect"); respond(0,nil)
 contains(Controls.Status.String,"HTTPS connection failed")
-print("PASS: checkbox rows and pagination, per-device RX subsets, v0.2 migration, isolated recall, guarded live mutation, explicit clearing, readback, partial failure")
+print("PASS: accordion, parent/mixed/child checkboxes, device and RX pagination, per-device RX subsets, v0.2 migration, isolated recall, guarded live mutation, explicit clearing, readback, partial failure")
