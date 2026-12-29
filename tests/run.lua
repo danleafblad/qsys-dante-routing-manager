@@ -39,16 +39,30 @@ local function tick()
 end
 
 dofile("dist/Dante Routing Manager.qplug")
-eq(PluginInfo.Version,"0.4.0.0")
+eq(PluginInfo.Version,"0.5.0.0")
 for _,def in ipairs(GetControls({})) do
   assert(not definitions[def.Name],"Duplicate control")
   definitions[def.Name]=def
   controls[def.Name]={String="",Choices={},Boolean=false}
 end
 local visible={}
+local receiverRows=0
+for name in pairs(definitions) do if name:match("^ReceiverName%d+$") then receiverRows=receiverRows+1 end end
+eq(receiverRows,19)
 for index,page in ipairs(GetPages({})) do
   local layout,graphics=GetControlLayout({page_index={Value=index}})
   assert(#graphics>0)
+  if index==2 then
+    assert(layout.Refresh and layout.ChannelSubscription1 and layout.ChannelStatus1)
+    assert(not layout.ChannelNameRight1)
+    for row=1,receiverRows do
+      local name,source,state=layout["ChannelName"..row],layout["ChannelSubscription"..row],layout["ChannelStatus"..row]
+      eq(name.Position[2],source.Position[2]); eq(source.Position[2],state.Position[2])
+      assert(name.Position[1]+name.Size[1]<=source.Position[1])
+      assert(source.Position[1]+source.Size[1]<=state.Position[1])
+      assert(state.Position[2]+state.Size[2]<layout.PrevReceiverPage.Position[2])
+    end
+  end
   for name in pairs(layout) do assert(definitions[name],"Unknown control "..name); visible[name]=true end
 end
 for name in pairs(definitions) do assert(visible[name],"Missing control layout: "..name) end
@@ -73,7 +87,7 @@ end
 local function slot(n) selectChoice("PresetSlot",Controls.PresetSlot.Choices[n]) end
 local function name(s) selectChoice("PresetName",s) end
 local function receiverRow(fragment)
-  for i=1,13 do
+  for i=1,receiverRows do
     if Controls["ReceiverName"..i].String:find(fragment,1,true) then return i end
   end
   error("Receiver row not found: "..fragment)
@@ -89,16 +103,15 @@ local function expand(fragment)
 end
 local function ensureExpanded(fragment)
   local row=receiverRow(fragment)
-  if Controls["ExpandReceiver"..row].Legend~="Collapse" then expand(fragment) end
+  if Controls["ExpandReceiver"..row].Legend~="▾" then expand(fragment) end
 end
 local function channelRow(fragment,index)
   ensureExpanded(fragment)
   local start=receiverRow(fragment)+1
   local prefix="RX "..index.." |"
-  for i=start,13 do
+  for i=start,receiverRows do
     if Controls["ReceiverName"..i].String~="" then break end
     if Controls["ChannelName"..i].String:sub(1,#prefix)==prefix then return i,"IncludeChannel" end
-    if Controls["ChannelNameRight"..i].String:sub(1,#prefix)==prefix then return i,"IncludeChannelRight" end
   end
   error("Channel not visible: "..fragment.." RX "..index)
 end
@@ -110,7 +123,7 @@ local function setChannel(fragment,index,state)
   end
 end
 local function navRow()
-  for i=1,13 do
+  for i=1,receiverRows do
     if Controls["ChannelPageInfo"..i].String~="" then return i end
   end
   error("Channel navigation missing")
@@ -141,6 +154,8 @@ eq(receiverRow("Demo Receiver"),2)
 expand("Demo Lobby")
 eq(receiverRow("Demo Receiver"),3)
 eq(Controls["IncludeChannel"..(receiverRow("Demo Lobby")+1)].Boolean,false)
+eq(Controls["ChannelSubscription"..(receiverRow("Demo Lobby")+1)].String,"Right@Demo Mixer")
+eq(Controls["ChannelStatus"..(receiverRow("Demo Lobby")+1)].String,"DYNAMIC")
 expand("Demo Lobby")
 eq(receiverRow("Demo Receiver"),2)
 eq(Controls.Capture.IsDisabled,true)
@@ -212,7 +227,19 @@ eq(Controls["ReceiverSummary"..demoRow].String,"4 / 4 RX")
 eq(Controls["IncludeReceiver"..demoRow].Legend,"✓")
 ensureExpanded("Demo Receiver")
 eq((channelRow("Demo Receiver",1)),demoRow+1)
+local row2=channelRow("Demo Receiver",2)
+local row3=channelRow("Demo Receiver",3)
 local row4,kind4=channelRow("Demo Receiver",4)
+eq(row2,demoRow+2); eq(row3,demoRow+3); eq(row4,demoRow+4)
+eq(Controls["ChannelSubscription"..(demoRow+1)].String,"Left@Demo Mixer")
+eq(Controls["ChannelSubscription"..row3].String,"Left@Demo Playback")
+eq(Controls["ChannelStatus"..row3].String,"UNRESOLVED")
+eq(Controls["ChannelSubscription"..row4].String,"Unassigned")
+eq(Controls["ChannelStatus"..row4].String,"NONE")
+local scopeBeforeRefresh=Controls.PresetData5.String
+press("Refresh")
+eq(Controls["ExpandReceiver"..demoRow].Legend,"▾")
+eq(Controls.PresetData5.String,scopeBeforeRefresh)
 eq(Controls[kind4..row4].Boolean,true)
 setChannel("Demo Receiver",2,false)
 setChannel("Demo Receiver",3,false)
@@ -221,16 +248,22 @@ eq(Controls["IncludeReceiver"..demoRow].Legend,"−")
 eq(Controls.Capture.IsDisabled,false)
 -- Collapse does not change the selection.
 expand("Demo Receiver")
-eq(Controls["ExpandReceiver"..demoRow].Legend,"Expand")
+eq(Controls["ExpandReceiver"..demoRow].Legend,"▸")
 eq(Controls["ReceiverSummary"..demoRow].String,"2 / 4 RX")
 press("Capture")
 contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 contains(Controls.CaptureRows.Choices[2],"RX 4")
+ensureExpanded("Demo Receiver")
 press("MockAlternate")
+eq(Controls["ExpandReceiver"..demoRow].Legend,"▾")
+eq(Controls["ChannelSubscription"..(demoRow+1)].String,"Left@Demo Playback")
+eq(Controls["ChannelSubscription"..row4].String,"Right@Demo Playback")
 press("Preview")
 contains(Controls.PreviewInfo.String,"2 change(s) across 1 receiver(s)")
 press("Apply")
 contains(Controls.ResultInfo.String,"2 / 2 captured RX verified")
+eq(Controls["ChannelSubscription"..row4].String,"Unassigned")
+eq(Controls["ChannelSubscription"..row2].String,"Right@Demo Playback")
 selectChoice("Device","Demo Receiver")
 contains(Controls.Channels.Choices[1],"Demo Mixer / Left")
 contains(Controls.Channels.Choices[2],"Demo Playback / Right")
@@ -383,6 +416,11 @@ deviceReply("Source A","Source B","Source B",function(raw)
   for i=1,10 do
     local rx={}
     for j=1,(i==10 and 24 or 1) do rx[#rx+1]={index=j,name="Input "..j,status="NONE"} end
+    if i==10 then
+      rx[1].status="UNKNOWN"
+      rx[2].subscribedDevice="Source A"; rx[2].status="DYNAMIC"
+      rx[3].subscribedDevice="Source A"; rx[3].subscribedChannel="L"
+    end
     raw[#raw+1]={id="extra-"..i,name=string.format("ZZ Extra %02d",i),status={connectivity="OK"},
       rxChannels=rx,txChannels={}}
   end
@@ -394,6 +432,11 @@ contains(Controls.PresetInfo.String,"1 selected")
 local stored=payloads[Controls.PresetData7.String]
 eq(stored.selection[1],"extra-10")
 ensureExpanded("ZZ Extra 10")
+local first=channelRow("ZZ Extra 10",1)
+eq(Controls["ChannelSubscription"..first].String,"Unknown assignment")
+eq(Controls["ChannelStatus"..first].String,"UNKNOWN")
+eq(Controls["ChannelStatus"..(first+1)].String,"INCOMPLETE")
+eq(Controls["ChannelStatus"..(first+2)].String,"CONFLICT")
 contains(Controls["ChannelPageInfo"..navRow()].String,"1–12 of 24")
 press("NextChannelPage"..navRow())
 contains(Controls["ChannelPageInfo"..navRow()].String,"13–24 of 24")

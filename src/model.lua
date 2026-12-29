@@ -81,6 +81,21 @@ local function routeLabel(rx)
   return tx.." / "..ch
 end
 
+-- Display the reported transmitter assignment independently of its health.
+-- Missing or conflicting metadata must not be shown as a clean unassigned RX.
+function Model.subscriptionDisplay(rx)
+  local tx,ch=asText(rx.subscribedDevice),asText(rx.subscribedChannel)
+  local status=asText(rx.status,"UNKNOWN")
+  if tx=="" and ch=="" then
+    return status=="NONE" and "Unassigned" or "Unknown assignment",status
+  end
+  if tx=="" or ch=="" then
+    return (ch=="" and "(unknown TX channel)" or ch).."@"..
+      (tx=="" and "(unknown TX device)" or tx),"INCOMPLETE"
+  end
+  return ch.."@"..tx,status=="NONE" and "CONFLICT" or status
+end
+
 function Model.channelRows(device)
   local rows={}
   for _,rx in ipairs(device.rx) do

@@ -76,8 +76,6 @@ if Controls then
       Controls["ExpandReceiver"..i].IsDisabled=not allowed or not header
       Controls["IncludeChannel"..i].IsDisabled=not allowed or not channel or
         not Model.availableReceiver(r.device)
-      Controls["IncludeChannelRight"..i].IsDisabled=not allowed or not channel or
-        not r.rxRight or not Model.availableReceiver(r.device)
       Controls["PrevChannelPage"..i].IsDisabled=not allowed or not nav or channelPage<=1
       Controls["NextChannelPage"..i].IsDisabled=not allowed or not nav or channelPage>=channelPageCount
     end
@@ -153,9 +151,8 @@ if Controls then
         channelPage=math.max(1,math.min(channelPage,channelPageCount))
         local start=(channelPage-1)*CHANNEL_PAGE_SIZE+1
         local stop=math.min(channelPage*CHANNEL_PAGE_SIZE,#channels)
-        for n=start,stop,2 do
-          renderRows[#renderRows+1]={kind="channel",device=d,rx=channels[n],
-            rxRight=n+1<=stop and channels[n+1] or nil}
+        for n=start,stop do
+          renderRows[#renderRows+1]={kind="channel",device=d,rx=channels[n]}
         end
         if channelPageCount>1 then
           renderRows[#renderRows+1]={kind="nav",device=d,start=start,stop=stop,total=#channels}
@@ -175,20 +172,20 @@ if Controls then
       local expand=Controls["ExpandReceiver"..i]
       local rxToggle=Controls["IncludeChannel"..i]
       local rxName=Controls["ChannelName"..i]
-      local rightToggle=Controls["IncludeChannelRight"..i]
-      local rightName=Controls["ChannelNameRight"..i]
+      local subscription=Controls["ChannelSubscription"..i]
+      local rxStatus=Controls["ChannelStatus"..i]
       local prev=Controls["PrevChannelPage"..i]
       local nextPage=Controls["NextChannelPage"..i]
       local pageInfo=Controls["ChannelPageInfo"..i]
       toggle.IsInvisible=not header; name.IsInvisible=not header
       summary.IsInvisible=not header; expand.IsInvisible=not header
       rxToggle.IsInvisible=not channel; rxName.IsInvisible=not channel
-      rightToggle.IsInvisible=not channel or not r.rxRight
-      rightName.IsInvisible=not channel or not r.rxRight
+      subscription.IsInvisible=not channel
+      rxStatus.IsInvisible=not channel
       prev.IsInvisible=not nav; nextPage.IsInvisible=not nav; pageInfo.IsInvisible=not nav
       toggle.Boolean=false; toggle.Legend=""; name.String=""; summary.String=""
       rxToggle.Boolean=false; rxToggle.Legend=""; rxName.String=""; pageInfo.String=""
-      rightToggle.Boolean=false; rightToggle.Legend=""; rightName.String=""
+      subscription.String=""; rxStatus.String=""
       if header then
         local d=r.device
         local state,count=scopeState(p,d)
@@ -196,19 +193,16 @@ if Controls then
         toggle.Legend=state=="all" and "✓" or (state=="partial" and "−" or "")
         name.String=d.name.." | "..d.connectivity
         summary.String=string.format("%d / %d RX",count,#d.rx)
-        expand.Legend=d.id==expandedReceiver and "Collapse" or "Expand"
+        expand.Legend=d.id==expandedReceiver and "▾" or "▸"
       elseif channel then
         local d=r.device
-        local function drawChannel(rx,toggle,label)
-          if not rx then return end
-          local included=Preset.isSelected(p,d.id) and Preset.channelIncluded(p,d.id,rx.index)
-          toggle.Boolean=included
-          toggle.Legend=included and "✓" or ""
-          label.String=string.format("RX %d | %s",rx.index,
-            type(rx.name)=="string" and rx.name or "(unnamed)")
-        end
-        drawChannel(r.rx,rxToggle,rxName)
-        drawChannel(r.rxRight,rightToggle,rightName)
+        local rx=r.rx
+        local included=Preset.isSelected(p,d.id) and Preset.channelIncluded(p,d.id,rx.index)
+        rxToggle.Boolean=included
+        rxToggle.Legend=included and "✓" or ""
+        rxName.String=string.format("RX %d | %s",rx.index,
+          type(rx.name)=="string" and rx.name or "(unnamed)")
+        subscription.String,rxStatus.String=Model.subscriptionDisplay(rx)
       elseif nav then
         pageInfo.String=string.format("RX %d–%d of %d",r.start,r.stop,r.total)
       end
@@ -388,10 +382,14 @@ if Controls then
     if locked() then return end
     local site=selectedSite()
     if not site then status("Select a site first."); return end
+    local same=loadedSite and loadedSite.id==site.id
+    local oldReceiver,oldPage,oldDevicePage=expandedReceiver,channelPage,receiverPage
     operation="refresh"; invalidatePreview(); clearInventory(); updateButtons()
     status("Reading devices in "..site.name.."...")
-    fetchAndAdopt(site,function(ok,err)
-      if not ok then finish("ERROR: "..err); return end
+    fetchDevices(site,function(raw,err)
+      if err or type(raw)~="table" then finish("ERROR: "..(err or "No device data")); return end
+      if same then expandedReceiver,channelPage,receiverPage=oldReceiver,oldPage,oldDevicePage end
+      if not adoptInventory(site,raw) then finish("ERROR: No device data"); return end
       finish(string.format("%s | %s | %d devices",mode,site.name,#inventory))
     end)
   end
@@ -518,14 +516,12 @@ if Controls then
       channelPage=1; refreshPresetUI()
     end
 
-    local function channelClick(right)
+    Controls["IncludeChannel"..row].EventHandler=function()
       local r,p=renderRows[row],currentPreset()
       if locked() or not r or r.kind~="channel" or not canEdit(p)
           or not Model.availableReceiver(r.device) then return end
-      local rx=right and r.rxRight or r.rx
-      if right and not r.rxRight then return end
-      local d,index=r.device,rx.index
-      local control=Controls[(right and "IncludeChannelRight" or "IncludeChannel")..row]
+      local d,index=r.device,r.rx.index
+      local control=Controls["IncludeChannel"..row]
       local include=control.Boolean
       local already=Preset.isSelected(p,d.id)
       local existing={}
@@ -547,8 +543,6 @@ if Controls then
         editScope(Preset.withChannels(nextPreset,d.id,indices))
       end
     end
-    Controls["IncludeChannel"..row].EventHandler=function() channelClick(false) end
-    Controls["IncludeChannelRight"..row].EventHandler=function() channelClick(true) end
 
     Controls["PrevChannelPage"..row].EventHandler=function()
       local r=renderRows[row]

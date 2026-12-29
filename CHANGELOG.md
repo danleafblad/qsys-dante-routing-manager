@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — Single-column RX routing view
+- One indented checkbox row per RX channel with current TX channel@device and subscription status.
+- Compact expansion arrows and 12 channels per page.
+- Refresh routing directly from Presets, retaining the expanded device on same-site refresh.
+- Explicit display of unassigned, missing or conflicting metadata; no change to preset storage or recall scope.
+- Added simulated layout, subscription display and refresh/readback tests.
+
 ## 0.4.0 — Expandable channel checkboxes
 - Replaced channel dropdowns with inline expandable channel checkbox rows.
 - Parent checkbox selects all RX; mixed state displays a dash; unchecking the last child excludes the parent.

@@ -3,8 +3,8 @@
 -- Dante Routing Manager: independent Q-SYS control plugin.
 PluginInfo = {
   Name = "Dante Routing Manager",
-  Version = "0.4.0.0",
-  BuildVersion = "0.4.0.0",
+  Version = "0.5.0.0",
+  BuildVersion = "0.5.0.0",
   Id = "b562fc8e-3ff9-4ec6-9f72-cf5b8af1b269",
   Description = "Site-scoped Dante Director routing presets with selective receivers and RX channels",
   Author = "Dante Routing Manager contributors"
@@ -13,7 +13,7 @@ local SLOT_COUNT = 8
 local DEVICE_PAGE_SIZE = 6
 local CHANNEL_PAGE_SIZE = 12
 -- Maximum visible rows: device headers, one expanded channel page, navigation.
-local RECEIVER_ROWS = DEVICE_PAGE_SIZE + math.ceil(CHANNEL_PAGE_SIZE/2) + 1
+local RECEIVER_ROWS = DEVICE_PAGE_SIZE + CHANNEL_PAGE_SIZE + 1
 local PageNames = {"Connection", "Presets", "Recall"}
 
 function GetColor(props) return {40,87,115} end
@@ -49,8 +49,8 @@ function GetControls(props)
     add("ExpandReceiver"..i,"Button",{ButtonType="Trigger"})
     add("IncludeChannel"..i,"Button",{ButtonType="Toggle"})
     add("ChannelName"..i,"Indicator",{IndicatorType="Text"})
-    add("IncludeChannelRight"..i,"Button",{ButtonType="Toggle"})
-    add("ChannelNameRight"..i,"Indicator",{IndicatorType="Text"})
+    add("ChannelSubscription"..i,"Indicator",{IndicatorType="Text"})
+    add("ChannelStatus"..i,"Indicator",{IndicatorType="Text"})
     add("PrevChannelPage"..i,"Button",{ButtonType="Trigger"})
     add("NextChannelPage"..i,"Button",{ButtonType="Trigger"})
     add("ChannelPageInfo"..i,"Indicator",{IndicatorType="Text"})
@@ -78,7 +78,7 @@ function GetControlLayout(props)
   local function readout(name,x,y,w,h)
     field(name,x,y,w,h,"Text",true); layout[name].WordWrap=true
   end
-  label("Dante Routing Manager | v0.4.0",16,10,778,28,19)
+  label("Dante Routing Manager | v0.5.0",16,10,778,28,19)
   readout("Status",16,42,778,48)
   local page=(props and props.page_index and props.page_index.Value) or 1
   if page==1 then
@@ -105,8 +105,11 @@ function GetControlLayout(props)
     readout("PresetInfo",16,160,778,45)
     if page==2 then
       label("Include",16,216,56,18)
-      label("Receiving device / RX channels",78,216,430,18)
-      label("Channels",520,216,165,18)
+      layout.PresetInfo.Size={605,45}
+      button("Refresh","Refresh routing",631,166,163)
+      label("Receiver / RX channel",78,216,250,18)
+      label("Current subscription (last read)",342,216,300,18)
+      label("Status",650,216,144,18)
       local function checkbox(name,x,y)
         layout[name]={Style="Button",ButtonStyle="Toggle",ButtonVisualStyle="Flat",
           Legend="",Position={x,y},Size={23,23},FontSize=15,Color={40,120,85},
@@ -121,27 +124,28 @@ function GetControlLayout(props)
       for i=1,RECEIVER_ROWS do
         local y=238+(i-1)*26
         checkbox("IncludeReceiver"..i,28,y)
-        field("ReceiverName"..i,78,y,430,23,"Text",true)
-        field("ReceiverSummary"..i,520,y,165,23,"Text",true)
-        smallButton("ExpandReceiver"..i,"Expand",695,y,99)
+        field("ReceiverName"..i,78,y,255,23,"Text",true)
+        field("ReceiverSummary"..i,342,y,300,23,"Text",true)
+        smallButton("ExpandReceiver"..i,"▸",755,y,39)
         checkbox("IncludeChannel"..i,77,y)
-        field("ChannelName"..i,110,y,308,23,"Text",true)
-        checkbox("IncludeChannelRight"..i,437,y)
-        field("ChannelNameRight"..i,470,y,324,23,"Text",true)
+        field("ChannelName"..i,110,y,223,23,"Text",true)
+        field("ChannelSubscription"..i,342,y,300,23,"Text",true)
+        field("ChannelStatus"..i,650,y,144,23,"Text",true)
         smallButton("PrevChannelPage"..i,"Prev RX",78,y,94)
         field("ChannelPageInfo"..i,182,y,280,23,"Text",true)
         smallButton("NextChannelPage"..i,"Next RX",472,y,94)
       end
-      button("PrevReceiverPage","Previous",16,582,105)
-      readout("ReceiverPage",131,582,210,30)
-      button("NextReceiverPage","Next",351,582,105)
-      button("IncludeAll","Include all RX",466,582,155)
-      button("ClearSelection","Clear selection",631,582,163)
-      button("Capture","Capture selected routing",16,620,225)
-      readout("CaptureInfo",251,620,406,40)
-      button("ClearSlot","Clear slot",667,620,127)
-      label("Saved receiver assignments (including explicitly unassigned RX)",16,667,778,18)
-      field("CaptureRows",16,691,778,120,"ListBox")
+      local footer=238+RECEIVER_ROWS*26+6
+      button("PrevReceiverPage","Previous",16,footer,105)
+      readout("ReceiverPage",131,footer,210,30)
+      button("NextReceiverPage","Next",351,footer,105)
+      button("IncludeAll","Include all RX",466,footer,155)
+      button("ClearSelection","Clear selection",631,footer,163)
+      button("Capture","Capture selected routing",16,footer+38,225)
+      readout("CaptureInfo",251,footer+38,406,40)
+      button("ClearSlot","Clear slot",667,footer+38,127)
+      label("Saved receiver assignments (including explicitly unassigned RX)",16,footer+85,778,18)
+      field("CaptureRows",16,footer+109,778,120,"ListBox")
     else
       label("Review the proposed changes before applying. Live recall must be armed.",16,216,778,20)
       button("Preview","Preview recall",16,246,175)
@@ -240,6 +244,21 @@ local function routeLabel(rx)
   if tx=="" and ch=="" then return "(unassigned)" end
   if tx=="" or ch=="" then return "(incomplete metadata) "..tx.." / "..ch end
   return tx.." / "..ch
+end
+
+-- Display the reported transmitter assignment independently of its health.
+-- Missing or conflicting metadata must not be shown as a clean unassigned RX.
+function Model.subscriptionDisplay(rx)
+  local tx,ch=asText(rx.subscribedDevice),asText(rx.subscribedChannel)
+  local status=asText(rx.status,"UNKNOWN")
+  if tx=="" and ch=="" then
+    return status=="NONE" and "Unassigned" or "Unknown assignment",status
+  end
+  if tx=="" or ch=="" then
+    return (ch=="" and "(unknown TX channel)" or ch).."@"..
+      (tx=="" and "(unknown TX device)" or tx),"INCOMPLETE"
+  end
+  return ch.."@"..tx,status=="NONE" and "CONFLICT" or status
 end
 
 function Model.channelRows(device)
@@ -659,8 +678,6 @@ if Controls then
       Controls["ExpandReceiver"..i].IsDisabled=not allowed or not header
       Controls["IncludeChannel"..i].IsDisabled=not allowed or not channel or
         not Model.availableReceiver(r.device)
-      Controls["IncludeChannelRight"..i].IsDisabled=not allowed or not channel or
-        not r.rxRight or not Model.availableReceiver(r.device)
       Controls["PrevChannelPage"..i].IsDisabled=not allowed or not nav or channelPage<=1
       Controls["NextChannelPage"..i].IsDisabled=not allowed or not nav or channelPage>=channelPageCount
     end
@@ -736,9 +753,8 @@ if Controls then
         channelPage=math.max(1,math.min(channelPage,channelPageCount))
         local start=(channelPage-1)*CHANNEL_PAGE_SIZE+1
         local stop=math.min(channelPage*CHANNEL_PAGE_SIZE,#channels)
-        for n=start,stop,2 do
-          renderRows[#renderRows+1]={kind="channel",device=d,rx=channels[n],
-            rxRight=n+1<=stop and channels[n+1] or nil}
+        for n=start,stop do
+          renderRows[#renderRows+1]={kind="channel",device=d,rx=channels[n]}
         end
         if channelPageCount>1 then
           renderRows[#renderRows+1]={kind="nav",device=d,start=start,stop=stop,total=#channels}
@@ -758,20 +774,20 @@ if Controls then
       local expand=Controls["ExpandReceiver"..i]
       local rxToggle=Controls["IncludeChannel"..i]
       local rxName=Controls["ChannelName"..i]
-      local rightToggle=Controls["IncludeChannelRight"..i]
-      local rightName=Controls["ChannelNameRight"..i]
+      local subscription=Controls["ChannelSubscription"..i]
+      local rxStatus=Controls["ChannelStatus"..i]
       local prev=Controls["PrevChannelPage"..i]
       local nextPage=Controls["NextChannelPage"..i]
       local pageInfo=Controls["ChannelPageInfo"..i]
       toggle.IsInvisible=not header; name.IsInvisible=not header
       summary.IsInvisible=not header; expand.IsInvisible=not header
       rxToggle.IsInvisible=not channel; rxName.IsInvisible=not channel
-      rightToggle.IsInvisible=not channel or not r.rxRight
-      rightName.IsInvisible=not channel or not r.rxRight
+      subscription.IsInvisible=not channel
+      rxStatus.IsInvisible=not channel
       prev.IsInvisible=not nav; nextPage.IsInvisible=not nav; pageInfo.IsInvisible=not nav
       toggle.Boolean=false; toggle.Legend=""; name.String=""; summary.String=""
       rxToggle.Boolean=false; rxToggle.Legend=""; rxName.String=""; pageInfo.String=""
-      rightToggle.Boolean=false; rightToggle.Legend=""; rightName.String=""
+      subscription.String=""; rxStatus.String=""
       if header then
         local d=r.device
         local state,count=scopeState(p,d)
@@ -779,19 +795,16 @@ if Controls then
         toggle.Legend=state=="all" and "✓" or (state=="partial" and "−" or "")
         name.String=d.name.." | "..d.connectivity
         summary.String=string.format("%d / %d RX",count,#d.rx)
-        expand.Legend=d.id==expandedReceiver and "Collapse" or "Expand"
+        expand.Legend=d.id==expandedReceiver and "▾" or "▸"
       elseif channel then
         local d=r.device
-        local function drawChannel(rx,toggle,label)
-          if not rx then return end
-          local included=Preset.isSelected(p,d.id) and Preset.channelIncluded(p,d.id,rx.index)
-          toggle.Boolean=included
-          toggle.Legend=included and "✓" or ""
-          label.String=string.format("RX %d | %s",rx.index,
-            type(rx.name)=="string" and rx.name or "(unnamed)")
-        end
-        drawChannel(r.rx,rxToggle,rxName)
-        drawChannel(r.rxRight,rightToggle,rightName)
+        local rx=r.rx
+        local included=Preset.isSelected(p,d.id) and Preset.channelIncluded(p,d.id,rx.index)
+        rxToggle.Boolean=included
+        rxToggle.Legend=included and "✓" or ""
+        rxName.String=string.format("RX %d | %s",rx.index,
+          type(rx.name)=="string" and rx.name or "(unnamed)")
+        subscription.String,rxStatus.String=Model.subscriptionDisplay(rx)
       elseif nav then
         pageInfo.String=string.format("RX %d–%d of %d",r.start,r.stop,r.total)
       end
@@ -971,10 +984,14 @@ if Controls then
     if locked() then return end
     local site=selectedSite()
     if not site then status("Select a site first."); return end
+    local same=loadedSite and loadedSite.id==site.id
+    local oldReceiver,oldPage,oldDevicePage=expandedReceiver,channelPage,receiverPage
     operation="refresh"; invalidatePreview(); clearInventory(); updateButtons()
     status("Reading devices in "..site.name.."...")
-    fetchAndAdopt(site,function(ok,err)
-      if not ok then finish("ERROR: "..err); return end
+    fetchDevices(site,function(raw,err)
+      if err or type(raw)~="table" then finish("ERROR: "..(err or "No device data")); return end
+      if same then expandedReceiver,channelPage,receiverPage=oldReceiver,oldPage,oldDevicePage end
+      if not adoptInventory(site,raw) then finish("ERROR: No device data"); return end
       finish(string.format("%s | %s | %d devices",mode,site.name,#inventory))
     end)
   end
@@ -1101,14 +1118,12 @@ if Controls then
       channelPage=1; refreshPresetUI()
     end
 
-    local function channelClick(right)
+    Controls["IncludeChannel"..row].EventHandler=function()
       local r,p=renderRows[row],currentPreset()
       if locked() or not r or r.kind~="channel" or not canEdit(p)
           or not Model.availableReceiver(r.device) then return end
-      local rx=right and r.rxRight or r.rx
-      if right and not r.rxRight then return end
-      local d,index=r.device,rx.index
-      local control=Controls[(right and "IncludeChannelRight" or "IncludeChannel")..row]
+      local d,index=r.device,r.rx.index
+      local control=Controls["IncludeChannel"..row]
       local include=control.Boolean
       local already=Preset.isSelected(p,d.id)
       local existing={}
@@ -1130,8 +1145,6 @@ if Controls then
         editScope(Preset.withChannels(nextPreset,d.id,indices))
       end
     end
-    Controls["IncludeChannel"..row].EventHandler=function() channelClick(false) end
-    Controls["IncludeChannelRight"..row].EventHandler=function() channelClick(true) end
 
     Controls["PrevChannelPage"..row].EventHandler=function()
       local r=renderRows[row]
