@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 — Scrollable receiver tree and slot recall controls
+- Multiple independently expanded receivers, row/page scrolling with continuation headers.
+- Recall list with eight individual Preview and Recall buttons, independent of preset editor selection.
+- Default Read Only / Active routing lock on all pages; guards all recall paths including exposed trigger input pins.
+- Fresh preflight for direct recall; stale-preview check when applicable, scoped diff, sequential writes and readback retained.
+- Read Only stops any remaining receiver writes (cannot undo in-flight requests). No preset storage schema change.
+
 ## 0.5.0 — Single-column RX routing view
 - One indented checkbox row per RX channel with current TX channel@device and subscription status.
 - Compact expansion arrows and 12 channels per page.

@@ -39,7 +39,7 @@ local function tick()
 end
 
 dofile("dist/Dante Routing Manager.qplug")
-eq(PluginInfo.Version,"0.5.0.0")
+eq(PluginInfo.Version,"0.6.0.0")
 for _,def in ipairs(GetControls({})) do
   assert(not definitions[def.Name],"Duplicate control")
   definitions[def.Name]=def
@@ -52,6 +52,16 @@ eq(receiverRows,19)
 for index,page in ipairs(GetPages({})) do
   local layout,graphics=GetControlLayout({page_index={Value=index}})
   assert(#graphics>0)
+  assert(layout.ActiveMode)
+  if index==3 then
+    for i=1,8 do
+      assert(layout["RecallSlot"..i] and layout["PreviewSlot"..i])
+      eq(definitions["RecallSlot"..i].UserPin,true); eq(definitions["RecallSlot"..i].PinStyle,"Input")
+      eq(definitions["RecallSlot"..i].ButtonType,"Trigger")
+      eq(definitions["PreviewSlot"..i].UserPin,false)
+    end
+    eq(definitions.ActiveMode.UserPin,false)
+  end
   if index==2 then
     assert(layout.Refresh and layout.ChannelSubscription1 and layout.ChannelStatus1)
     assert(not layout.ChannelNameRight1)
@@ -69,7 +79,14 @@ for name in pairs(definitions) do assert(visible[name],"Missing control layout: 
 Controls=controls
 local function restart() dofile("dist/Dante Routing Manager.qplug") end
 restart()
+local function slotButton(prefix)
+  return Controls[prefix..tonumber(Controls.PresetSlot.String:match("^%d+"))]
+end
 local function press(name)
+  -- Compatibility aliases in the test harness: select the corresponding row.
+  if name=="Preview" or name=="Apply" then
+    name=(name=="Preview" and "PreviewSlot" or "RecallSlot")..tonumber(Controls.PresetSlot.String:match("^%d+"))
+  end
   assert(Controls[name].EventHandler,name.." missing handler")
   Controls[name].EventHandler(Controls[name])
 end
@@ -122,12 +139,6 @@ local function setChannel(fragment,index,state)
     control.Boolean=state; press(kind..i)
   end
 end
-local function navRow()
-  for i=1,receiverRows do
-    if Controls["ChannelPageInfo"..i].String~="" then return i end
-  end
-  error("Channel navigation missing")
-end
 local function respond(code,reply)
   local request=table.remove(pending,1)
   assert(request,"No pending HTTP request")
@@ -142,20 +153,29 @@ local function outgoing()
   return payloads[pending[1].Data]
 end
 local function noHttp() eq(#pending,0,"Unexpected live HTTP request") end
-local function arm() Controls.ArmLive.Boolean=true; press("ArmLive") end
+local function arm() Controls.ActiveMode.Boolean=true; press("ActiveMode") end
+local function disarm() Controls.ActiveMode.Boolean=false; press("ActiveMode") end
 
 -- Mock capture and independent slot selection.
 press("Mock")
 noHttp()
 eq(Controls.Site.String,"Home test site")
 eq(#Controls.Device.Choices,5)
-contains(Controls.ReceiverPage.String,"2 receivers")
+contains(Controls.ReceiverPage.String,"2 rows")
 eq(receiverRow("Demo Receiver"),2)
 expand("Demo Lobby")
 eq(receiverRow("Demo Receiver"),3)
 eq(Controls["IncludeChannel"..(receiverRow("Demo Lobby")+1)].Boolean,false)
 eq(Controls["ChannelSubscription"..(receiverRow("Demo Lobby")+1)].String,"Right@Demo Mixer")
 eq(Controls["ChannelStatus"..(receiverRow("Demo Lobby")+1)].String,"DYNAMIC")
+expand("Demo Receiver")
+eq(Controls["ExpandReceiver"..receiverRow("Demo Lobby")].Legend,"▾")
+eq(Controls["ExpandReceiver"..receiverRow("Demo Receiver")].Legend,"▾")
+toggle("Demo Receiver")
+eq(Controls["ExpandReceiver"..receiverRow("Demo Receiver")].Legend,"▾")
+eq(Controls["IncludeChannel"..(receiverRow("Demo Receiver")+1)].Boolean,true)
+toggle("Demo Receiver")
+expand("Demo Receiver")
 expand("Demo Lobby")
 eq(receiverRow("Demo Receiver"),2)
 eq(Controls.Capture.IsDisabled,true)
@@ -178,6 +198,7 @@ eq(Controls.PresetData1.String,store1)
 -- Simulate both receivers changing. First recall must not affect second receiver.
 press("MockAlternate")
 slot(1)
+arm()
 press("Preview")
 contains(Controls.PreviewInfo.String,"4 change(s) across 1 receiver(s)")
 eq(#Controls.PreviewRows.Choices,4)
@@ -186,10 +207,14 @@ contains(Controls.ResultInfo.String,"4 / 4 captured RX verified")
 noHttp()
 selectChoice("Device","Demo Lobby")
 contains(Controls.Channels.Choices[1],"Demo Playback / Left")
-slot(2)
-press("Preview")
+-- Preview a different slot without changing the editor, then recall it.
+press("PreviewSlot2")
+contains(Controls.PreviewInfo.String,"Slot 02")
 contains(Controls.PreviewInfo.String,"1 change(s) across 1 receiver(s)")
-press("Apply")
+eq(Controls.PresetName.String,"Auditorium")
+disarm(); press("RecallSlot2"); noHttp()
+contains(Controls.Status.String,"Read Only")
+arm(); press("RecallSlot2")
 contains(Controls.ResultInfo.String,"1 / 1 captured RX verified")
 selectChoice("Device","Demo Lobby")
 contains(Controls.Channels.Choices[1],"Demo Mixer / Right")
@@ -200,7 +225,7 @@ slot(1)
 local store2=Controls.PresetData2.String
 toggle("Demo Lobby")
 contains(Controls.PresetInfo.String,"2 selected")
-eq(Controls.Preview.IsDisabled,true)
+eq(slotButton("PreviewSlot").IsDisabled,true)
 contains(Controls.CaptureInfo.String,"Not captured")
 eq(Controls.PresetData2.String,store2)
 press("Capture")
@@ -214,10 +239,10 @@ slot(2)
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
 eq(Controls["IncludeReceiver"..receiverRow("Demo Lobby")].Boolean,true)
 selectChoice("Site","Spare empty test site")
-eq(Controls.Preview.IsDisabled,true)
+eq(slotButton("PreviewSlot").IsDisabled,true)
 eq(Controls.Capture.IsDisabled,true)
 selectChoice("Site","Home test site")
-eq(Controls.Preview.IsDisabled,false)
+eq(slotButton("PreviewSlot").IsDisabled,false)
 
 -- Parent checkbox selects all. Expand and uncheck individual RX.
 slot(5); name("Only RX 1 and 4")
@@ -255,6 +280,7 @@ contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 contains(Controls.CaptureRows.Choices[2],"RX 4")
 ensureExpanded("Demo Receiver")
 press("MockAlternate")
+arm()
 eq(Controls["ExpandReceiver"..demoRow].Legend,"▾")
 eq(Controls["ChannelSubscription"..(demoRow+1)].String,"Left@Demo Playback")
 eq(Controls["ChannelSubscription"..row4].String,"Right@Demo Playback")
@@ -320,7 +346,7 @@ contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 press("Preview")
 deviceReply("Source B","Source B","Source B")
 contains(Controls.PreviewInfo.String,"2 change(s) across 1 receiver(s)")
-eq(Controls.Apply.IsDisabled,true)
+eq(slotButton("RecallSlot").IsDisabled,true)
 press("Apply")
 noHttp()
 arm()
@@ -353,19 +379,20 @@ tick()
 deviceReply("Source A","","Source B")
 contains(Controls.ResultInfo.String,"2 / 2 captured RX verified")
 contains(Controls.Status.String,"Recall verified")
-eq(Controls.ArmLive.Boolean,false)
+eq(Controls.ActiveMode.Boolean,true)
+disarm()
 noHttp()
 
 -- Preflight blocks missing TX or changed receiver topology.
 press("Preview")
 deviceReply("Source B","Source B","Source B",function(raw) raw[1].status.connectivity="ERROR" end)
 contains(Controls.PreviewInfo.String,"transmitter unavailable")
-eq(Controls.Apply.IsDisabled,true)
+eq(slotButton("RecallSlot").IsDisabled,true)
 noHttp()
 press("Preview")
 deviceReply("Source B","Source B","Source B",function(raw) raw[3].rxChannels[1].name="Changed" end)
 contains(Controls.PreviewInfo.String,"RX identity changed")
-eq(Controls.Apply.IsDisabled,true)
+eq(slotButton("RecallSlot").IsDisabled,true)
 
 -- Include-all preset, failure on first receiver stops all remaining writes.
 slot(4); name("All available")
@@ -425,8 +452,10 @@ deviceReply("Source A","Source B","Source B",function(raw)
       rxChannels=rx,txChannels={}}
   end
 end)
-slot(7); contains(Controls.ReceiverPage.String,"Page 1 / 2")
-press("NextReceiverPage"); contains(Controls.ReceiverPage.String,"Page 2 / 2")
+slot(7)
+if Controls["ExpandReceiver"..receiverRow("House Receiver")].Legend=="▾" then expand("House Receiver") end
+contains(Controls.ReceiverPage.String,"12 rows")
+eq(Controls.NextReceiverPage.IsDisabled,true)
 toggle("ZZ Extra 10")
 contains(Controls.PresetInfo.String,"1 selected")
 local stored=payloads[Controls.PresetData7.String]
@@ -437,29 +466,55 @@ eq(Controls["ChannelSubscription"..first].String,"Unknown assignment")
 eq(Controls["ChannelStatus"..first].String,"UNKNOWN")
 eq(Controls["ChannelStatus"..(first+1)].String,"INCOMPLETE")
 eq(Controls["ChannelStatus"..(first+2)].String,"CONFLICT")
-contains(Controls["ChannelPageInfo"..navRow()].String,"1–12 of 24")
-press("NextChannelPage"..navRow())
-contains(Controls["ChannelPageInfo"..navRow()].String,"13–24 of 24")
+contains(Controls.ReceiverPage.String,"36 rows")
+press("NextReceiverPage")
+eq(receiverRow("ZZ Extra 10"),1)
+eq(Controls["ExpandReceiver1"].Legend,"▾")
 setChannel("ZZ Extra 10",24,false)
-eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"23 / 24 RX")
+eq(Controls["ReceiverSummary1"].String,"23 / 24 RX")
 eq(#payloads[Controls.PresetData7.String].channelScopes["extra-10"],23)
-press("PrevChannelPage"..navRow())
-contains(Controls["ChannelPageInfo"..navRow()].String,"1–12 of 24")
--- Mixed parent click selects all; next click clears all.
 toggle("ZZ Extra 10")
-eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"24 / 24 RX")
+eq(Controls["ReceiverSummary1"].String,"24 / 24 RX")
+eq(Controls["ExpandReceiver1"].Legend,"▾")
 eq(payloads[Controls.PresetData7.String].channelScopes["extra-10"],nil)
 toggle("ZZ Extra 10")
-eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"0 / 24 RX")
+eq(Controls["ReceiverSummary1"].String,"0 / 24 RX")
 eq(Controls.Capture.IsDisabled,true)
--- Select one from an unchecked device; last uncheck excludes the parent.
+press("PrevReceiverPage"); contains(Controls.ReceiverPage.String,"1–19")
 setChannel("ZZ Extra 10",1,true)
 eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"1 / 24 RX")
 setChannel("ZZ Extra 10",1,false)
-eq(Controls["ReceiverSummary"..receiverRow("ZZ Extra 10")].String,"0 / 24 RX")
 eq(Controls.Capture.IsDisabled,true)
-press("PrevReceiverPage"); contains(Controls.ReceiverPage.String,"Page 1 / 2")
-eq(Controls.NextReceiverPage.IsDisabled,false)
+press("ScrollDown"); contains(Controls.ReceiverPage.String,"2–")
+press("ScrollUp"); contains(Controls.ReceiverPage.String,"1–")
+-- Direct pin trigger with no preview, independent of selected editor slot.
+disarm(); press("RecallSlot6"); noHttp()
+contains(Controls.Status.String,"Read Only")
+arm(); press("RecallSlot6")
+contains(outgoing().query,"query Devices")
+-- Turning Read Only on during the preflight blocks all writes.
+disarm(); deviceReply("Source B","Source B","Source B"); noHttp()
+contains(Controls.Status.String,"no writes made")
+arm(); press("RecallSlot6"); deviceReply("Source B","Source B","Source B")
+eq(outgoing().variables.input.deviceId,"rx")
+eq(#outgoing().variables.input.subscriptions,1)
+eq(outgoing().variables.input.subscriptions[1].rxChannelIndex,1)
+respond(200,{data={DeviceRxChannelsSubscriptionSet={ok=true}}})
+tick(); deviceReply("Source A","Source B","Source B")
+contains(Controls.ResultInfo.String,"1 / 1 captured RX verified")
+eq(Controls.PresetName.String,"Preset 7")
+noHttp()
+-- Disarm while a multi-device write is in flight: the next write MUST NOT dispatch.
+arm(); press("RecallSlot4"); deviceReply("Source B","Source B","Source B")
+eq(outgoing().variables.input.deviceId,"lobby")
+disarm(); respond(200,{data={DeviceRxChannelsSubscriptionSet={ok=true}}})
+for i=1,4 do
+  tick(); contains(outgoing().query,"query Devices")
+  deviceReply("Source B","Source B","Source A")
+end
+noHttp()
+contains(Controls.ResultInfo.String,"remaining writes stopped")
+eq(Controls.ActiveMode.Boolean,false)
 press("Reset")
 eq(Controls.ApiKey.String,"")
 eq(#Controls.Site.Choices,0)
@@ -472,4 +527,4 @@ contains(Controls.Status.String,"Invalid JSON")
 Controls.ApiKey.String="bad-key"
 press("Connect"); respond(0,nil)
 contains(Controls.Status.String,"HTTPS connection failed")
-print("PASS: accordion, parent/mixed/child checkboxes, device and RX pagination, per-device RX subsets, v0.2 migration, isolated recall, guarded live mutation, explicit clearing, readback, partial failure")
+print("PASS: multi-expansion, scroll viewport, slot-specific preview/recall, exposed pin controls, read-only guard, mid-operation cancellation, scoped recall, migration, readback and partial failure")

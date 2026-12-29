@@ -3,17 +3,15 @@
 -- Dante Routing Manager: independent Q-SYS control plugin.
 PluginInfo = {
   Name = "Dante Routing Manager",
-  Version = "0.5.0.0",
-  BuildVersion = "0.5.0.0",
+  Version = "0.6.0.0",
+  BuildVersion = "0.6.0.0",
   Id = "b562fc8e-3ff9-4ec6-9f72-cf5b8af1b269",
   Description = "Site-scoped Dante Director routing presets with selective receivers and RX channels",
   Author = "Dante Routing Manager contributors"
 }
 local SLOT_COUNT = 8
-local DEVICE_PAGE_SIZE = 6
-local CHANNEL_PAGE_SIZE = 12
--- Maximum visible rows: device headers, one expanded channel page, navigation.
-local RECEIVER_ROWS = DEVICE_PAGE_SIZE + CHANNEL_PAGE_SIZE + 1
+-- Fixed viewport for a scrollable tree of expanded receivers.
+local RECEIVER_ROWS = 19
 local PageNames = {"Connection", "Presets", "Recall"}
 
 function GetColor(props) return {40,87,115} end
@@ -38,10 +36,16 @@ function GetControls(props)
     add(name,"Indicator",{IndicatorType="Text"})
   end
   for _,name in ipairs({"Connect","Mock","Reset","Refresh","MockAlternate","PrevReceiverPage","NextReceiverPage",
-      "IncludeAll","ClearSelection","ClearSlot","Capture","Preview","Apply"}) do
+      "IncludeAll","ClearSelection","ClearSlot","Capture","ScrollUp","ScrollDown"}) do
     add(name,"Button",{ButtonType="Trigger"})
   end
-  add("ArmLive","Button",{ButtonType="Toggle"})
+  add("ActiveMode","Button",{ButtonType="Toggle"})
+  for i=1,SLOT_COUNT do
+    add("RecallName"..i,"Indicator",{IndicatorType="Text"})
+    add("RecallState"..i,"Indicator",{IndicatorType="Text"})
+    add("PreviewSlot"..i,"Button",{ButtonType="Trigger"})
+    add("RecallSlot"..i,"Button",{ButtonType="Trigger",UserPin=true,PinStyle="Input"})
+  end
   for i=1,RECEIVER_ROWS do
     add("IncludeReceiver"..i,"Button",{ButtonType="Toggle"})
     add("ReceiverName"..i,"Indicator",{IndicatorType="Text"})
@@ -51,9 +55,6 @@ function GetControls(props)
     add("ChannelName"..i,"Indicator",{IndicatorType="Text"})
     add("ChannelSubscription"..i,"Indicator",{IndicatorType="Text"})
     add("ChannelStatus"..i,"Indicator",{IndicatorType="Text"})
-    add("PrevChannelPage"..i,"Button",{ButtonType="Trigger"})
-    add("NextChannelPage"..i,"Button",{ButtonType="Trigger"})
-    add("ChannelPageInfo"..i,"Indicator",{IndicatorType="Text"})
   end
   -- One hidden persistent text control per slot; no API credentials in these stores.
   for i=1,SLOT_COUNT do add("PresetData"..i,"Text") end
@@ -78,7 +79,11 @@ function GetControlLayout(props)
   local function readout(name,x,y,w,h)
     field(name,x,y,w,h,"Text",true); layout[name].WordWrap=true
   end
-  label("Dante Routing Manager | v0.5.0",16,10,778,28,19)
+  label("Dante Routing Manager | v0.6.0",16,10,548,28,19)
+  button("ActiveMode","READ ONLY",570,8,224,true)
+  layout.ActiveMode.UnlinkOffColor=true
+  layout.ActiveMode.OffColor={40,95,120}
+  layout.ActiveMode.Color={175,85,40}
   readout("Status",16,42,778,48)
   local page=(props and props.page_index and props.page_index.Value) or 1
   if page==1 then
@@ -97,65 +102,68 @@ function GetControlLayout(props)
     field("Channels",16,406,778,285,"ListBox")
     button("MockAlternate","Simulate alternate routing (mock only)",16,702,330)
     label("Use Presets to capture routing and Recall to preview/apply it.",16,743,778,25)
-  else
+  elseif page==2 then
     label("Preset slot",16,102,275,18)
     label("Preset name",310,102,484,18)
     field("PresetSlot",16,124,280,28,"ComboBox")
     field("PresetName",310,124,484,28)
     readout("PresetInfo",16,160,778,45)
-    if page==2 then
-      label("Include",16,216,56,18)
-      layout.PresetInfo.Size={605,45}
-      button("Refresh","Refresh routing",631,166,163)
-      label("Receiver / RX channel",78,216,250,18)
-      label("Current subscription (last read)",342,216,300,18)
-      label("Status",650,216,144,18)
-      local function checkbox(name,x,y)
-        layout[name]={Style="Button",ButtonStyle="Toggle",ButtonVisualStyle="Flat",
-          Legend="",Position={x,y},Size={23,23},FontSize=15,Color={40,120,85},
-          UnlinkOffColor=true,OffColor={100,100,100},StrokeColor={70,70,70},
-          StrokeWidth=1,CornerRadius=3,TextColor={255,255,255}}
-      end
-      local function smallButton(name,legend,x,y,w)
-        layout[name]={Style="Button",ButtonStyle="Trigger",ButtonVisualStyle="Flat",
-          Legend=legend,Position={x,y},Size={w,23},FontSize=11,
-          Color={40,87,115},TextColor={255,255,255}}
-      end
-      for i=1,RECEIVER_ROWS do
-        local y=238+(i-1)*26
-        checkbox("IncludeReceiver"..i,28,y)
-        field("ReceiverName"..i,78,y,255,23,"Text",true)
-        field("ReceiverSummary"..i,342,y,300,23,"Text",true)
-        smallButton("ExpandReceiver"..i,"▸",755,y,39)
-        checkbox("IncludeChannel"..i,77,y)
-        field("ChannelName"..i,110,y,223,23,"Text",true)
-        field("ChannelSubscription"..i,342,y,300,23,"Text",true)
-        field("ChannelStatus"..i,650,y,144,23,"Text",true)
-        smallButton("PrevChannelPage"..i,"Prev RX",78,y,94)
-        field("ChannelPageInfo"..i,182,y,280,23,"Text",true)
-        smallButton("NextChannelPage"..i,"Next RX",472,y,94)
-      end
-      local footer=238+RECEIVER_ROWS*26+6
-      button("PrevReceiverPage","Previous",16,footer,105)
-      readout("ReceiverPage",131,footer,210,30)
-      button("NextReceiverPage","Next",351,footer,105)
-      button("IncludeAll","Include all RX",466,footer,155)
-      button("ClearSelection","Clear selection",631,footer,163)
-      button("Capture","Capture selected routing",16,footer+38,225)
-      readout("CaptureInfo",251,footer+38,406,40)
-      button("ClearSlot","Clear slot",667,footer+38,127)
-      label("Saved receiver assignments (including explicitly unassigned RX)",16,footer+85,778,18)
-      field("CaptureRows",16,footer+109,778,120,"ListBox")
-    else
-      label("Review the proposed changes before applying. Live recall must be armed.",16,216,778,20)
-      button("Preview","Preview recall",16,246,175)
-      button("ArmLive","Arm live recall",201,246,175,true)
-      button("Apply","Apply preview",386,246,175)
-      readout("PreviewInfo",16,286,778,44)
-      field("PreviewRows",16,340,778,186,"ListBox")
-      readout("ResultInfo",16,536,778,44)
-      field("ResultRows",16,590,778,186,"ListBox")
+    label("Include",16,216,56,18)
+    layout.PresetInfo.Size={605,45}
+    button("Refresh","Refresh routing",631,166,163)
+    label("Receiver / RX channel",78,216,250,18)
+    label("Current subscription (last read)",342,216,300,18)
+    label("Status",650,216,144,18)
+    local function checkbox(name,x,y)
+      layout[name]={Style="Button",ButtonStyle="Toggle",ButtonVisualStyle="Flat",
+        Legend="",Position={x,y},Size={23,23},FontSize=15,Color={40,120,85},
+        UnlinkOffColor=true,OffColor={100,100,100},StrokeColor={70,70,70},
+        StrokeWidth=1,CornerRadius=3,TextColor={255,255,255}}
     end
+    local function smallButton(name,legend,x,y,w)
+      layout[name]={Style="Button",ButtonStyle="Trigger",ButtonVisualStyle="Flat",
+        Legend=legend,Position={x,y},Size={w,23},FontSize=11,
+        Color={40,87,115},TextColor={255,255,255}}
+    end
+    for i=1,RECEIVER_ROWS do
+      local y=238+(i-1)*26
+      checkbox("IncludeReceiver"..i,28,y)
+      field("ReceiverName"..i,78,y,255,23,"Text",true)
+      field("ReceiverSummary"..i,342,y,300,23,"Text",true)
+      smallButton("ExpandReceiver"..i,"▸",755,y,39)
+      checkbox("IncludeChannel"..i,77,y)
+      field("ChannelName"..i,110,y,223,23,"Text",true)
+      field("ChannelSubscription"..i,342,y,300,23,"Text",true)
+      field("ChannelStatus"..i,650,y,144,23,"Text",true)
+    end
+    local footer=238+RECEIVER_ROWS*26+6
+    button("PrevReceiverPage","« Page",16,footer,72)
+    button("ScrollUp","▲ Up",94,footer,69)
+    button("ScrollDown","▼ Down",169,footer,78)
+    button("NextReceiverPage","Page »",253,footer,73)
+    readout("ReceiverPage",332,footer,124,30)
+    button("IncludeAll","Include all RX",466,footer,155)
+    button("ClearSelection","Clear selection",631,footer,163)
+    button("Capture","Capture selected routing",16,footer+38,225)
+    readout("CaptureInfo",251,footer+38,406,40)
+    button("ClearSlot","Clear slot",667,footer+38,127)
+    label("Saved receiver assignments (including explicitly unassigned RX)",16,footer+85,778,18)
+    field("CaptureRows",16,footer+109,778,120,"ListBox")
+  else
+    label("Preset",16,104,300,18)
+    label("Capture status",338,104,210,18)
+    for i=1,SLOT_COUNT do
+      local y=126+(i-1)*38
+      field("RecallName"..i,16,y,310,30,"Text",true)
+      field("RecallState"..i,338,y,210,30,"Text",true)
+      button("PreviewSlot"..i,"Preview",558,y,110)
+      button("RecallSlot"..i,"Recall",678,y,116)
+      layout["RecallSlot"..i].PrettyName=string.format("Recall Slot %02d",i)
+    end
+    readout("PreviewInfo",16,438,778,48)
+    field("PreviewRows",16,492,778,140,"ListBox")
+    readout("ResultInfo",16,642,778,44)
+    field("ResultRows",16,692,778,140,"ListBox")
   end
   for i=1,SLOT_COUNT do
     layout["PresetData"..i]={Style="None",Position={0,0},Size={1,1}}
@@ -600,7 +608,7 @@ function Preset.verify(p,devices)
   return result
 end
 
--- All writes are explicit, scoped to a captured preset and preceded by a fresh preview.
+-- Every recall requires Active mode, fresh preflight and a captured preset.
 if Controls then
   local json=require("rapidjson")
   local endpoint="https://api.director.dante.cloud/graphql"
@@ -625,9 +633,10 @@ if Controls then
   local loadedSite,mockInventory=nil,nil
   local pending,operation,generation=false,nil,0
   local slots,slotLabels,slotIndex={}, {}, 1
-  local renderRows,preview={},nil
-  local receiverPage,receiverPageCount=1,1
-  local expandedReceiver,channelPage,channelPageCount=nil,1,1
+  local renderRows,preview,previewSlot={},nil,nil
+  local scrollOffset,maxOffset=1,1
+  local expanded={}
+  local active,cancelRecall=false,false
 
   local function status(s) Controls.Status.String=s end
   local function choices(c,items,selection)
@@ -645,8 +654,7 @@ if Controls then
   end
 
   local function invalidatePreview()
-    preview=nil
-    Controls.ArmLive.Boolean=false
+    preview=nil; previewSlot=nil
     choices(Controls.PreviewRows,{})
     Controls.PreviewInfo.String="No current preview"
     choices(Controls.ResultRows,{})
@@ -665,30 +673,39 @@ if Controls then
     Controls.MockAlternate.IsDisabled=busy or mode~="Mock" or not loadedSite or loadedSite.id~="mock-home"
     Controls.PresetSlot.IsDisabled=busy
     Controls.PresetName.IsDisabled=busy or not p
-    Controls.PrevReceiverPage.IsDisabled=busy or not allowed or receiverPage<=1
-    Controls.NextReceiverPage.IsDisabled=busy or not allowed or receiverPage>=receiverPageCount
+    Controls.PrevReceiverPage.IsDisabled=busy or not allowed or scrollOffset<=1
+    Controls.ScrollUp.IsDisabled=Controls.PrevReceiverPage.IsDisabled
+    Controls.NextReceiverPage.IsDisabled=busy or not allowed or scrollOffset>=maxOffset
+    Controls.ScrollDown.IsDisabled=Controls.NextReceiverPage.IsDisabled
+    Controls.ActiveMode.Boolean=active
+    Controls.ActiveMode.Legend=active and "ACTIVE — routing enabled" or "READ ONLY — routing locked"
+    Controls.ActiveMode.IsDisabled=not active and (busy or not loadedSite)
     for i=1,RECEIVER_ROWS do
       local r=renderRows[i]
       local header=r and r.kind=="device"
       local channel=r and r.kind=="channel"
-      local nav=r and r.kind=="nav"
       local included=header and p and Preset.isSelected(p,r.device.id)
       Controls["IncludeReceiver"..i].IsDisabled=not allowed or not header or
         (not Model.availableReceiver(r.device) and not included)
       Controls["ExpandReceiver"..i].IsDisabled=not allowed or not header
       Controls["IncludeChannel"..i].IsDisabled=not allowed or not channel or
         not Model.availableReceiver(r.device)
-      Controls["PrevChannelPage"..i].IsDisabled=not allowed or not nav or channelPage<=1
-      Controls["NextChannelPage"..i].IsDisabled=not allowed or not nav or channelPage>=channelPageCount
     end
     Controls.IncludeAll.IsDisabled=not allowed
     Controls.ClearSelection.IsDisabled=not allowed or #p.selection==0
     Controls.ClearSlot.IsDisabled=busy
     Controls.Capture.IsDisabled=not allowed or not Preset.canCapture(p)
-    Controls.Preview.IsDisabled=busy or not sameSite(p) or not p.snapshot
-    Controls.ArmLive.IsDisabled=busy or mode~="Director" or preview==nil or preview.changed==0
-    Controls.Apply.IsDisabled=busy or preview==nil or
-      (mode=="Director" and preview.changed>0 and not Controls.ArmLive.Boolean)
+    for i=1,SLOT_COUNT do
+      local item=slots[i]
+      local ready=item and item.snapshot and sameSite(item)
+      Controls["RecallName"..i].String=string.format("%02d | %s",i,item and item.name or "(invalid storage)")
+      local total=0
+      if item and item.snapshot then local _,_,count=Preset.rows(item); total=count end
+      Controls["RecallState"..i].String=not item and "Invalid storage" or not item.snapshot and "Not captured"
+        or not sameSite(item) and "Different site / offline" or string.format("%d RX saved",total)
+      Controls["PreviewSlot"..i].IsDisabled=busy or not ready
+      Controls["RecallSlot"..i].IsDisabled=busy or not ready or not active
+    end
   end
 
   local function refreshSlotChoices()
@@ -725,49 +742,40 @@ if Controls then
     return "partial",count
   end
 
-  -- Q-SYS control layout is static; a pool of rows is rendered as device,
-  -- channel, or paging rows. Expanded channels appear immediately below their
-  -- receiver and the following device rows shift down.
+  -- Flatten the expanded device tree into a fixed-size viewport. A
+  -- continuation header keeps the device context visible while scrolling RX.
   local function refreshReceiverRows(p)
     renderRows={}
-    local available,unknown={},0
+    local all,unknown={},0
     if canEdit(p) then
       for _,d in ipairs(inventory) do
-        if d.rxKnown and #d.rx>0 then available[#available+1]=d
+        if d.rxKnown and #d.rx>0 then
+          local headerIndex=#all+1
+          all[#all+1]={kind="device",device=d,headerIndex=headerIndex}
+          if expanded[d.id] then
+            for _,rx in ipairs(validChannels(d)) do
+              all[#all+1]={kind="channel",device=d,rx=rx,headerIndex=headerIndex}
+            end
+          end
         elseif not d.rxKnown then unknown=unknown+1 end
       end
     end
-    receiverPageCount=math.max(1,math.ceil(#available/DEVICE_PAGE_SIZE))
-    receiverPage=math.max(1,math.min(receiverPage,receiverPageCount))
-    Controls.ReceiverPage.String=string.format("Page %d / %d | %d receivers",receiverPage,receiverPageCount,#available)
-    local first=(receiverPage-1)*DEVICE_PAGE_SIZE+1
-    local last=math.min(receiverPage*DEVICE_PAGE_SIZE,#available)
-    local expandedOnPage=false
-    for index=first,last do
-      local d=available[index]
-      renderRows[#renderRows+1]={kind="device",device=d}
-      if d.id==expandedReceiver then
-        expandedOnPage=true
-        local channels=validChannels(d)
-        channelPageCount=math.max(1,math.ceil(#channels/CHANNEL_PAGE_SIZE))
-        channelPage=math.max(1,math.min(channelPage,channelPageCount))
-        local start=(channelPage-1)*CHANNEL_PAGE_SIZE+1
-        local stop=math.min(channelPage*CHANNEL_PAGE_SIZE,#channels)
-        for n=start,stop do
-          renderRows[#renderRows+1]={kind="channel",device=d,rx=channels[n]}
-        end
-        if channelPageCount>1 then
-          renderRows[#renderRows+1]={kind="nav",device=d,start=start,stop=stop,total=#channels}
-        end
-      end
+    maxOffset=math.max(1,#all-RECEIVER_ROWS+2)
+    if #all<=RECEIVER_ROWS then maxOffset=1 end
+    scrollOffset=math.max(1,math.min(scrollOffset,maxOffset))
+    local first=all[scrollOffset]
+    local continuation=first and first.kind=="channel"
+    if continuation then
+      renderRows[1]={kind="device",device=first.device,headerIndex=first.headerIndex,continuation=true}
     end
-    if not expandedOnPage then expandedReceiver=nil; channelPage=1; channelPageCount=1 end
+    local last=math.min(#all,scrollOffset+RECEIVER_ROWS-1-(continuation and 1 or 0))
+    for i=scrollOffset,last do renderRows[#renderRows+1]=all[i] end
+    Controls.ReceiverPage.String=#all==0 and "No receivers" or string.format("%d–%d / %d rows",scrollOffset,last,#all)
 
     for i=1,RECEIVER_ROWS do
       local r=renderRows[i]
       local header=r and r.kind=="device"
       local channel=r and r.kind=="channel"
-      local nav=r and r.kind=="nav"
       local toggle=Controls["IncludeReceiver"..i]
       local name=Controls["ReceiverName"..i]
       local summary=Controls["ReceiverSummary"..i]
@@ -776,26 +784,22 @@ if Controls then
       local rxName=Controls["ChannelName"..i]
       local subscription=Controls["ChannelSubscription"..i]
       local rxStatus=Controls["ChannelStatus"..i]
-      local prev=Controls["PrevChannelPage"..i]
-      local nextPage=Controls["NextChannelPage"..i]
-      local pageInfo=Controls["ChannelPageInfo"..i]
       toggle.IsInvisible=not header; name.IsInvisible=not header
       summary.IsInvisible=not header; expand.IsInvisible=not header
       rxToggle.IsInvisible=not channel; rxName.IsInvisible=not channel
       subscription.IsInvisible=not channel
       rxStatus.IsInvisible=not channel
-      prev.IsInvisible=not nav; nextPage.IsInvisible=not nav; pageInfo.IsInvisible=not nav
       toggle.Boolean=false; toggle.Legend=""; name.String=""; summary.String=""
-      rxToggle.Boolean=false; rxToggle.Legend=""; rxName.String=""; pageInfo.String=""
+      rxToggle.Boolean=false; rxToggle.Legend=""; rxName.String=""
       subscription.String=""; rxStatus.String=""
       if header then
         local d=r.device
         local state,count=scopeState(p,d)
         toggle.Boolean=state=="all"
         toggle.Legend=state=="all" and "✓" or (state=="partial" and "−" or "")
-        name.String=d.name.." | "..d.connectivity
+        name.String=d.name.." | "..d.connectivity..(r.continuation and " (cont.)" or "")
         summary.String=string.format("%d / %d RX",count,#d.rx)
-        expand.Legend=d.id==expandedReceiver and "▾" or "▸"
+        expand.Legend=expanded[d.id] and "▾" or "▸"
       elseif channel then
         local d=r.device
         local rx=r.rx
@@ -805,8 +809,6 @@ if Controls then
         rxName.String=string.format("RX %d | %s",rx.index,
           type(rx.name)=="string" and rx.name or "(unnamed)")
         subscription.String,rxStatus.String=Model.subscriptionDisplay(rx)
-      elseif nav then
-        pageInfo.String=string.format("RX %d–%d of %d",r.start,r.stop,r.total)
       end
     end
     return unknown
@@ -912,6 +914,7 @@ if Controls then
   local function reset()
     if locked() then return end
     generation=generation+1; key=nil; mode="none"; mockInventory=nil; sites={}
+    active=false; cancelRecall=false; expanded={}; scrollOffset=1
     Controls.ApiKey.String=""
     choices(Controls.Site,{})
     invalidatePreview()
@@ -922,6 +925,7 @@ if Controls then
 
   -- All HTTP and GraphQL errors are explicitly reported. Never log headers or raw bodies.
   local function request(query,variables,callback)
+    if query==setSubscription and (not active or cancelRecall or operation~="recall") then callback(nil,"Read Only: mutation blocked"); return end
     if pending or mode~="Director" or not key then callback(nil,"Not connected or request pending"); return end
     pending=true; updateButtons()
     local serial=generation
@@ -985,12 +989,13 @@ if Controls then
     local site=selectedSite()
     if not site then status("Select a site first."); return end
     local same=loadedSite and loadedSite.id==site.id
-    local oldReceiver,oldPage,oldDevicePage=expandedReceiver,channelPage,receiverPage
+    local oldExpanded,oldOffset=expanded,scrollOffset
+    if not same then active=false; expanded={}; scrollOffset=1 end
     operation="refresh"; invalidatePreview(); clearInventory(); updateButtons()
     status("Reading devices in "..site.name.."...")
     fetchDevices(site,function(raw,err)
-      if err or type(raw)~="table" then finish("ERROR: "..(err or "No device data")); return end
-      if same then expandedReceiver,channelPage,receiverPage=oldReceiver,oldPage,oldDevicePage end
+      if err or type(raw)~="table" then active=false; finish("ERROR: "..(err or "No device data").." | Read Only"); return end
+      if same then expanded,scrollOffset=oldExpanded,oldOffset end
       if not adoptInventory(site,raw) then finish("ERROR: No device data"); return end
       finish(string.format("%s | %s | %d devices",mode,site.name,#inventory))
     end)
@@ -1045,7 +1050,6 @@ if Controls then
   Controls.PresetSlot.EventHandler=function()
     if locked() then return end
     for i,label in ipairs(slotLabels) do if label==Controls.PresetSlot.String then slotIndex=i; break end end
-    expandedReceiver=nil; channelPage=1
     invalidatePreview(); refreshPresetUI()
   end
   Controls.PresetName.EventHandler=function()
@@ -1066,14 +1070,15 @@ if Controls then
     else refreshPresetUI() end
   end
 
-  Controls.PrevReceiverPage.EventHandler=function()
-    if locked() or receiverPage<=1 then return end
-    receiverPage=receiverPage-1; expandedReceiver=nil; channelPage=1; refreshPresetUI()
+  local function scroll(delta)
+    if locked() or not canEdit(currentPreset()) then return end
+    scrollOffset=math.max(1,math.min(maxOffset,scrollOffset+delta))
+    refreshPresetUI()
   end
-  Controls.NextReceiverPage.EventHandler=function()
-    if locked() or receiverPage>=receiverPageCount then return end
-    receiverPage=receiverPage+1; expandedReceiver=nil; channelPage=1; refreshPresetUI()
-  end
+  Controls.PrevReceiverPage.EventHandler=function() scroll(-(RECEIVER_ROWS-1)) end
+  Controls.NextReceiverPage.EventHandler=function() scroll(RECEIVER_ROWS-1) end
+  Controls.ScrollUp.EventHandler=function() scroll(-1) end
+  Controls.ScrollDown.EventHandler=function() scroll(1) end
 
   local function editScope(nextPreset)
     invalidatePreview()
@@ -1114,8 +1119,9 @@ if Controls then
     Controls["ExpandReceiver"..row].EventHandler=function()
       local r,p=renderRows[row],currentPreset()
       if locked() or not r or r.kind~="device" or not canEdit(p) then return end
-      if expandedReceiver==r.device.id then expandedReceiver=nil else expandedReceiver=r.device.id end
-      channelPage=1; refreshPresetUI()
+      expanded[r.device.id]=not expanded[r.device.id]
+      if r.continuation and not expanded[r.device.id] then scrollOffset=r.headerIndex end
+      refreshPresetUI()
     end
 
     Controls["IncludeChannel"..row].EventHandler=function()
@@ -1146,16 +1152,6 @@ if Controls then
       end
     end
 
-    Controls["PrevChannelPage"..row].EventHandler=function()
-      local r=renderRows[row]
-      if locked() or not r or r.kind~="nav" or channelPage<=1 then return end
-      channelPage=channelPage-1; refreshPresetUI()
-    end
-    Controls["NextChannelPage"..row].EventHandler=function()
-      local r=renderRows[row]
-      if locked() or not r or r.kind~="nav" or channelPage>=channelPageCount then return end
-      channelPage=channelPage+1; refreshPresetUI()
-    end
   end
   Controls.IncludeAll.EventHandler=function()
     if locked() or not canEdit(currentPreset()) then return end
@@ -1185,26 +1181,42 @@ if Controls then
     end)
   end
 
-  Controls.Preview.EventHandler=function()
-    if locked() or not sameSite(currentPreset()) or not currentPreset().snapshot then return end
-    local site,p=loadedSite,Model.clone(currentPreset())
+  local function showPlan(index,plan)
+    choices(Controls.PreviewRows,plan.rows)
+    Controls.PreviewInfo.String=string.format("Slot %02d | %s | %d change(s) across %d receiver(s); %d RX checked",
+      index,slots[index].name,plan.changed,#plan.groups,plan.total)
+  end
+
+  local function previewPreset(index)
+    local item=slots[index]
+    if locked() or not sameSite(item) or not item.snapshot then return end
+    local site,p=loadedSite,Model.clone(item)
     operation="preview"; invalidatePreview(); updateButtons()
     status("Preflight: reading current subscriptions...")
     fetchAndAdopt(site,function(ok,err)
       if not ok then finish("ERROR: Preflight failed: "..err); return end
       local plan,problem=Preset.plan(p,site,inventory,mode)
       if not plan then
-        Controls.PreviewInfo.String="Blocked: "..problem
+        Controls.PreviewInfo.String=string.format("Slot %02d | Blocked: %s",index,problem)
         finish("ERROR: Preflight blocked; no changes made."); return
       end
-      preview=plan
-      choices(Controls.PreviewRows,plan.rows)
-      Controls.PreviewInfo.String=string.format("%s | %d change(s) across %d receiver(s); %d RX checked",
-        mode,plan.changed,#plan.groups,plan.total)
-      finish("Preview ready. Review changes before applying.")
+      preview,previewSlot=plan,index
+      showPlan(index,plan)
+      finish("Preview ready. No routing changes made.")
     end)
   end
-  Controls.ArmLive.EventHandler=updateButtons
+
+  Controls.ActiveMode.EventHandler=function()
+    if not Controls.ActiveMode.Boolean then
+      active=false
+      if operation=="recall" then cancelRecall=true end
+      status(locked() and "Read Only: remaining writes blocked; in-flight requests cannot be cancelled."
+        or "Read Only: routing writes locked.")
+    elseif not locked() and loadedSite then
+      active=true; status("Active: routing recall buttons and pins enabled.")
+    end
+    updateButtons()
+  end
 
   local function verifyRecall(p,site,writeError,attempt)
     status("Reading back subscription state (attempt "..attempt..")...")
@@ -1240,6 +1252,7 @@ if Controls then
     local function sendNext()
       local group=plan.groups[index]
       if not group then verify(nil); return end
+      if not active or cancelRecall then verify("Read Only enabled; remaining writes stopped"); return end
       status(string.format("Applying receiver %d of %d...",index,#plan.groups))
       if mode=="Mock" then
         Model.mockApply(mockInventory,group); index=index+1; sendNext()
@@ -1257,28 +1270,36 @@ if Controls then
     sendNext()
   end
 
-  Controls.Apply.EventHandler=function()
-    if locked() or not preview or not sameSite(currentPreset()) then return end
-    if mode=="Director" and preview.changed>0 and not Controls.ArmLive.Boolean then
-      status("Arm live recall before applying."); return
-    end
-    local p,site,approved=Model.clone(currentPreset()),loadedSite,preview
-    operation="recall"; preview=nil; Controls.ArmLive.Boolean=false
-    Controls.PreviewInfo.String="Preview consumed; rechecking before applying."
-    updateButtons(); status("Rechecking preview against current routing...")
+  local function recallPreset(index)
+    if locked() then return end
+    if not active then status("Read Only: recall blocked (including input pins)."); return end
+    local item=slots[index]
+    if not sameSite(item) or not item.snapshot then status("Recall blocked: slot not captured for this site."); return end
+    local p,site=Model.clone(item),loadedSite
+    local approved=previewSlot==index and preview or nil
+    operation="recall"; cancelRecall=false; invalidatePreview()
+    updateButtons(); status(string.format("Slot %02d: reading current routing for recall...",index))
     fetchAndAdopt(site,function(ok,err)
       if not ok then finish("ERROR: Recall blocked: "..err); return end
+      if not active or cancelRecall then finish("Read Only: recall blocked; no writes made."); return end
       local plan,problem=Preset.plan(p,site,inventory,mode)
       if not plan then
         Controls.PreviewInfo.String="Blocked: "..problem
         finish("ERROR: Recall blocked; no writes made."); return
       end
-      if plan.signature~=approved.signature then
+      if approved and plan.signature~=approved.signature then
         Controls.PreviewInfo.String="Routing changed since preview. Preview again."
         finish("ERROR: Recall blocked; no writes made."); return
       end
+      showPlan(index,plan)
       applyGroups(p,site,plan)
     end)
+  end
+
+  for i=1,SLOT_COUNT do
+    local index=i
+    Controls["PreviewSlot"..index].EventHandler=function() previewPreset(index) end
+    Controls["RecallSlot"..index].EventHandler=function() recallPreset(index) end
   end
 
   restoreSlots()
