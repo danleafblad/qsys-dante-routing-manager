@@ -108,31 +108,6 @@ function Model.channelRows(device)
   return rows
 end
 
-local Mock = {
-  sites={{id="mock-home",name="Home test site"},{id="mock-empty",name="Spare empty test site"}},
-  devices={
-    {id="mock-tx-1",name="Demo Mixer",status={connectivity="OK",subscriptions="OK"},
-      rxChannels={},txChannels={{index=1,name="Left"},{index=2,name="Right"}}},
-    {id="mock-tx-2",name="Demo Playback",status={connectivity="OK",subscriptions="OK"},
-      rxChannels={},txChannels={{index=1,name="Left"},{index=2,name="Right"}}},
-    {id="mock-rx-1",name="Demo Receiver",status={connectivity="OK",subscriptions="WARNING"},
-      rxChannels={
-        {index=1,name="Input 1",subscribedDevice="Demo Mixer",subscribedChannel="Left",status="DYNAMIC"},
-        {index=2,name="Input 2",subscribedDevice="Demo Mixer",subscribedChannel="Right",status="STATIC"},
-        {index=3,name="Input 3",subscribedDevice="Demo Playback",subscribedChannel="Left",status="UNRESOLVED"},
-        {index=4,name="Input 4",subscribedDevice="",subscribedChannel="",status="NONE"}},
-      txChannels={}},
-    {id="mock-offline",name="Demo Offline",status={connectivity="ERROR",subscriptions="UNKNOWN"}}
-  }
-}
-
--- Extra receiver proves that scoped recall leaves other receivers alone.
-Mock.devices[#Mock.devices+1]={
-  id="mock-lobby",name="Demo Lobby",status={connectivity="OK",subscriptions="OK"},
-  rxChannels={{index=1,name="Lobby input",subscribedDevice="Demo Mixer",
-    subscribedChannel="Right",status="DYNAMIC"}},txChannels={}
-}
-
 function Model.clone(value)
   if type(value)~="table" then return value end
   local result={}
@@ -148,20 +123,4 @@ end
 
 function Model.availableReceiver(d)
   return d and d.connectivity=="OK" and d.rxKnown and #d.rx>0
-end
-
-function Model.mockApply(raw, group)
-  for _,d in ipairs(raw) do
-    if d.id==group.deviceId then
-      for _,change in ipairs(group.subscriptions) do
-        for _,rx in ipairs(d.rxChannels or {}) do
-          if rx.index==change.rxChannelIndex then
-            rx.subscribedDevice=change.subscribedDevice
-            rx.subscribedChannel=change.subscribedChannel
-            rx.status=change.subscribedDevice=="" and "NONE" or "DYNAMIC"
-          end
-        end
-      end
-    end
-  end
 end

@@ -38,7 +38,8 @@ function Preset.validate(p)
     if type(id)~="string" or id=="" or ids[id] then return false end
     ids[id]=true
   end
-  if #p.selection>0 and (p.siteId=="" or (p.mode~="Mock" and p.mode~="Director")) then return false end
+  if p.mode~="" and p.mode~="Director" then return false end
+  if #p.selection>0 and (p.siteId=="" or p.mode~="Director") then return false end
   for id,indices in pairs(p.channelScopes) do
     if not ids[id] or type(indices)~="table" then return false end
     local seen={}

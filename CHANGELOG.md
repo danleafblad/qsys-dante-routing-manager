@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0 — Director-only runtime
+- Removed the Load mock data and Simulate alternate routing controls, in-plugin simulated inventory, and simulated recall path.
+- All discovery, capture, recall and verification now use the Director API. Test fixtures live exclusively in the automated test harness.
+- Existing Director presets and startup settings retain their storage schemas; legacy test presets are blocked until explicitly cleared.
+
 ## 0.7.0 — Persistent startup connection
 - Opt-in embedded credential and exact site ID storage (not a claim of encryption at rest).
 - Configurable Read Only / Active boot mode, automatic reconnect with bounded retry backoff for transient errors.

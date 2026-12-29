@@ -1,8 +1,8 @@
 -- Dante Routing Manager: independent Q-SYS control plugin.
 PluginInfo = {
   Name = "Dante Routing Manager",
-  Version = "0.7.0.0",
-  BuildVersion = "0.7.0.0",
+  Version = "0.8.0.0",
+  BuildVersion = "0.8.0.0",
   Id = "b562fc8e-3ff9-4ec6-9f72-cf5b8af1b269",
   Description = "Site-scoped Dante Director routing presets with selective receivers and RX channels",
   Author = "Dante Routing Manager contributors"
@@ -38,7 +38,7 @@ function GetControls(props)
   for _,name in ipairs({"Status","DeviceInfo","PresetInfo","CaptureInfo","PreviewInfo","ResultInfo","ReceiverPage","StartupInfo"}) do
     add(name,"Indicator",{IndicatorType="Text"})
   end
-  for _,name in ipairs({"Connect","Mock","Reset","Refresh","MockAlternate","PrevReceiverPage","NextReceiverPage",
+  for _,name in ipairs({"Connect","Reset","Refresh","PrevReceiverPage","NextReceiverPage",
       "IncludeAll","ClearSelection","ClearSlot","Capture","ScrollUp","ScrollDown","SaveStartup","ForgetStartup","ReconnectSaved"}) do
     add(name,"Button",{ButtonType="Trigger"})
   end
@@ -85,7 +85,7 @@ function GetControlLayout(props)
   local function readout(name,x,y,w,h)
     field(name,x,y,w,h,"Text",true); layout[name].WordWrap=true
   end
-  label("Dante Routing Manager | v0.7.0",16,10,548,28,19)
+  label("Dante Routing Manager | v0.8.0",16,10,548,28,19)
   button("ActiveMode","READ ONLY",570,8,224,true)
   layout.ActiveMode.UnlinkOffColor=true
   layout.ActiveMode.OffColor={40,95,120}
@@ -96,8 +96,7 @@ function GetControlLayout(props)
     label("Director API key (entry cleared on Connect)",16,100,778,18)
     field("ApiKey",16,122,778,27)
     button("Connect","Connect to Director",16,158,200)
-    button("Mock","Load mock data",226,158,165)
-    button("Reset","Disconnect",401,158,160)
+    button("Reset","Disconnect",226,158,160)
     label("Startup connection",16,202,778,18,14)
     readout("StartupInfo",16,224,778,48)
     button("SaveStartup","Save current key + site",16,280,203)
@@ -119,7 +118,6 @@ function GetControlLayout(props)
     readout("DeviceInfo",16,498,778,48)
     label("Channel inventory and current subscriptions",16,556,778,20)
     field("Channels",16,580,778,253,"ListBox")
-    button("MockAlternate","Simulate alternate routing (mock only)",16,843,330)
   elseif page==2 then
     label("Preset slot",16,102,275,18)
     label("Preset name",310,102,484,18)

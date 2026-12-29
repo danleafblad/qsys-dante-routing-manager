@@ -39,7 +39,7 @@ local function tick()
 end
 
 dofile("dist/Dante Routing Manager.qplug")
-eq(PluginInfo.Version,"0.7.0.0")
+eq(PluginInfo.Version,"0.8.0.0")
 for _,def in ipairs(GetControls({})) do
   assert(not definitions[def.Name],"Duplicate control")
   definitions[def.Name]=def
@@ -49,6 +49,7 @@ local visible={}
 local receiverRows=0
 for name in pairs(definitions) do if name:match("^ReceiverName%d+$") then receiverRows=receiverRows+1 end end
 eq(receiverRows,19)
+assert(not definitions.Mock and not definitions.MockAlternate)
 for index,page in ipairs(GetPages({})) do
   local layout,graphics=GetControlLayout({page_index={Value=index}})
   assert(#graphics>0)
@@ -163,8 +164,87 @@ local function noHttp() eq(#pending,0,"Unexpected live HTTP request") end
 local function arm() Controls.ActiveMode.Boolean=true; press("ActiveMode") end
 local function disarm() Controls.ActiveMode.Boolean=false; press("ActiveMode") end
 
--- Mock capture and independent slot selection.
-press("Mock")
+local Demo = {
+  sites={{id="fixture-home",name="Home test site"},{id="fixture-empty",name="Spare empty test site"}},
+  devices={
+    {id="fixture-tx-1",name="Demo Mixer",status={connectivity="OK",subscriptions="OK"},
+      rxChannels={},txChannels={{index=1,name="Left"},{index=2,name="Right"}}},
+    {id="fixture-tx-2",name="Demo Playback",status={connectivity="OK",subscriptions="OK"},
+      rxChannels={},txChannels={{index=1,name="Left"},{index=2,name="Right"}}},
+    {id="fixture-rx-1",name="Demo Receiver",status={connectivity="OK",subscriptions="WARNING"},
+      rxChannels={
+        {index=1,name="Input 1",subscribedDevice="Demo Mixer",subscribedChannel="Left",status="DYNAMIC"},
+        {index=2,name="Input 2",subscribedDevice="Demo Mixer",subscribedChannel="Right",status="STATIC"},
+        {index=3,name="Input 3",subscribedDevice="Demo Playback",subscribedChannel="Left",status="UNRESOLVED"},
+        {index=4,name="Input 4",subscribedDevice="",subscribedChannel="",status="NONE"}},
+      txChannels={}},
+    {id="fixture-offline",name="Demo Offline",status={connectivity="ERROR",subscriptions="UNKNOWN"}}
+  }
+}
+
+-- Extra receiver proves that scoped recall leaves other receivers alone.
+Demo.devices[#Demo.devices+1]={
+  id="fixture-lobby",name="Demo Lobby",status={connectivity="OK",subscriptions="OK"},
+  rxChannels={{index=1,name="Lobby input",subscribedDevice="Demo Mixer",
+    subscribedChannel="Right",status="DYNAMIC"}},txChannels={}
+}
+
+local function demoApply(raw, group)
+  for _,d in ipairs(raw) do
+    if d.id==group.deviceId then
+      for _,change in ipairs(group.subscriptions) do
+        for _,rx in ipairs(d.rxChannels or {}) do
+          if rx.index==change.rxChannelIndex then
+            rx.subscribedDevice=change.subscribedDevice
+            rx.subscribedChannel=change.subscribedChannel
+            rx.status=change.subscribedDevice=="" and "NONE" or "DYNAMIC"
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Simulate API responses, not a runtime bypass. Fixtures never enter the qplug.
+local demoInventory
+local function drainDemo()
+  local steps=0
+  while #pending>0 or #timers>0 do
+    steps=steps+1; assert(steps<40,"Unexpected Director test loop")
+    if #pending==0 then tick()
+    else
+      local request=outgoing()
+      if request.query:find("query Sites",1,true) then
+        respond(200,{data={domains=Demo.sites}})
+      elseif request.query:find("query Devices",1,true) then
+        local id=request.variables.domainId
+        local site=id=="fixture-home" and Demo.sites[1] or Demo.sites[2]
+        respond(200,{data={domain={id=site.id,name=site.name,devices=id=="fixture-home" and demoInventory or {}}}})
+      elseif request.query:find("mutation SetRouting",1,true) then
+        demoApply(demoInventory,request.variables.input)
+        respond(200,{data={DeviceRxChannelsSubscriptionSet={ok=true}}})
+      else error("Unexpected Director query") end
+    end
+  end
+end
+local function demoPress(name) press(name); drainDemo() end
+local function demoConnect()
+  demoInventory=clone(Demo.devices)
+  Controls.ApiKey.String="fixture-key-not-real"
+  demoPress("Connect")
+end
+local function demoAlternate()
+  demoApply(demoInventory,{deviceId="fixture-rx-1",subscriptions={
+    {rxChannelIndex=1,subscribedDevice="Demo Playback",subscribedChannel="Left"},
+    {rxChannelIndex=2,subscribedDevice="Demo Playback",subscribedChannel="Right"},
+    {rxChannelIndex=3,subscribedDevice="Demo Mixer",subscribedChannel="Left"},
+    {rxChannelIndex=4,subscribedDevice="Demo Playback",subscribedChannel="Right"}}})
+  demoApply(demoInventory,{deviceId="fixture-lobby",subscriptions={
+    {rxChannelIndex=1,subscribedDevice="Demo Playback",subscribedChannel="Left"}}})
+  demoPress("Refresh")
+end
+-- Test-only Director fixtures: capture and independent slot selection.
+demoConnect()
 noHttp()
 eq(Controls.Site.String,"Home test site")
 eq(#Controls.Device.Choices,5)
@@ -189,7 +269,7 @@ eq(Controls.Capture.IsDisabled,true)
 name("Auditorium")
 toggle("Demo Receiver")
 contains(Controls.PresetInfo.String,"1 selected")
-press("Capture")
+demoPress("Capture")
 contains(Controls.CaptureInfo.String,"3 assigned / 4 RX saved")
 contains(Controls.CaptureRows.Choices[4],"(clear)")
 local store1=Controls.PresetData1.String
@@ -197,31 +277,31 @@ local store1=Controls.PresetData1.String
 slot(2)
 name("Lobby only")
 toggle("Demo Lobby")
-press("Capture")
+demoPress("Capture")
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
 contains(Controls.CaptureRows.Choices[1],"Demo Lobby")
 eq(Controls.PresetData1.String,store1)
 
 -- Simulate both receivers changing. First recall must not affect second receiver.
-press("MockAlternate")
+demoAlternate()
 slot(1)
 arm()
-press("Preview")
+demoPress("Preview")
 contains(Controls.PreviewInfo.String,"4 change(s) across 1 receiver(s)")
 eq(#Controls.PreviewRows.Choices,4)
-press("Apply")
+demoPress("Apply")
 contains(Controls.ResultInfo.String,"4 / 4 captured RX verified")
 noHttp()
 selectChoice("Device","Demo Lobby")
 contains(Controls.Channels.Choices[1],"Demo Playback / Left")
 -- Preview a different slot without changing the editor, then recall it.
-press("PreviewSlot2")
+demoPress("PreviewSlot2")
 contains(Controls.PreviewInfo.String,"Slot 02")
 contains(Controls.PreviewInfo.String,"1 change(s) across 1 receiver(s)")
 eq(Controls.PresetName.String,"Auditorium")
 disarm(); press("RecallSlot2"); noHttp()
 contains(Controls.Status.String,"Read Only")
-arm(); press("RecallSlot2")
+arm(); demoPress("RecallSlot2")
 contains(Controls.ResultInfo.String,"1 / 1 captured RX verified")
 selectChoice("Device","Demo Lobby")
 contains(Controls.Channels.Choices[1],"Demo Mixer / Right")
@@ -235,20 +315,20 @@ contains(Controls.PresetInfo.String,"2 selected")
 eq(slotButton("PreviewSlot").IsDisabled,true)
 contains(Controls.CaptureInfo.String,"Not captured")
 eq(Controls.PresetData2.String,store2)
-press("Capture")
+demoPress("Capture")
 contains(Controls.CaptureInfo.String,"4 assigned / 5 RX saved")
 press("Reset")
 eq(Controls.ApiKey.String,"")
 contains(Controls.PresetSlot.Choices[2],"Lobby only")
 restart()
-press("Mock")
+demoConnect()
 slot(2)
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
 eq(Controls["IncludeReceiver"..receiverRow("Demo Lobby")].Boolean,true)
-selectChoice("Site","Spare empty test site")
+selectChoice("Site","Spare empty test site"); drainDemo()
 eq(slotButton("PreviewSlot").IsDisabled,true)
 eq(Controls.Capture.IsDisabled,true)
-selectChoice("Site","Home test site")
+selectChoice("Site","Home test site"); drainDemo()
 eq(slotButton("PreviewSlot").IsDisabled,false)
 
 -- Parent checkbox selects all. Expand and uncheck individual RX.
@@ -269,7 +349,7 @@ eq(Controls["ChannelStatus"..row3].String,"UNRESOLVED")
 eq(Controls["ChannelSubscription"..row4].String,"Unassigned")
 eq(Controls["ChannelStatus"..row4].String,"NONE")
 local scopeBeforeRefresh=Controls.PresetData5.String
-press("Refresh")
+demoPress("Refresh")
 eq(Controls["ExpandReceiver"..demoRow].Legend,"▾")
 eq(Controls.PresetData5.String,scopeBeforeRefresh)
 eq(Controls[kind4..row4].Boolean,true)
@@ -282,18 +362,18 @@ eq(Controls.Capture.IsDisabled,false)
 expand("Demo Receiver")
 eq(Controls["ExpandReceiver"..demoRow].Legend,"▸")
 eq(Controls["ReceiverSummary"..demoRow].String,"2 / 4 RX")
-press("Capture")
+demoPress("Capture")
 contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
 contains(Controls.CaptureRows.Choices[2],"RX 4")
 ensureExpanded("Demo Receiver")
-press("MockAlternate")
+demoAlternate()
 arm()
 eq(Controls["ExpandReceiver"..demoRow].Legend,"▾")
 eq(Controls["ChannelSubscription"..(demoRow+1)].String,"Left@Demo Playback")
 eq(Controls["ChannelSubscription"..row4].String,"Right@Demo Playback")
-press("Preview")
+demoPress("Preview")
 contains(Controls.PreviewInfo.String,"2 change(s) across 1 receiver(s)")
-press("Apply")
+demoPress("Apply")
 contains(Controls.ResultInfo.String,"2 / 2 captured RX verified")
 eq(Controls["ChannelSubscription"..row4].String,"Unassigned")
 eq(Controls["ChannelSubscription"..row2].String,"Right@Demo Playback")
@@ -308,13 +388,28 @@ noHttp()
 local old=clone(payloads[Controls.PresetData2.String])
 old.schemaVersion=2; old.channelScopes=nil; old.name="Migrated Lobby"
 Controls.PresetData8.String=require("rapidjson").encode(old)
-restart(); press("Mock"); slot(8)
+restart(); demoConnect(); slot(8)
 contains(Controls.PresetName.String,"Migrated Lobby")
 contains(Controls.CaptureInfo.String,"1 assigned / 1 RX saved")
 eq(Controls["ReceiverSummary"..receiverRow("Demo Lobby")].String,"1 / 1 RX")
 slot(5)
 eq(Controls["ReceiverSummary"..receiverRow("Demo Receiver")].String,"2 / 4 RX")
 contains(Controls.CaptureInfo.String,"1 assigned / 2 RX saved")
+
+-- A prior test-mode preset must remain blocked and not silently become live.
+local legacy=clone(payloads[Controls.PresetData8.String])
+legacy.mode="Mock"
+local legacyRaw=require("rapidjson").encode(legacy)
+Controls.PresetData8.String=legacyRaw
+restart(); demoConnect(); slot(8)
+contains(Controls.PresetInfo.String,"Legacy test preset")
+eq(Controls.RecallSlot8.IsDisabled,true)
+arm(); press("RecallSlot8"); noHttp()
+eq(Controls.PresetData8.String,legacyRaw)
+press("ClearSlot")
+eq(Controls.PresetName.String,"Preset 8")
+eq(Controls.RecallSlot8.IsDisabled,true)
+press("Reset")
 
 -- Live data fixtures. The selected receiver has two channels, one explicitly unassigned.
 local function liveDevices(a,b,lobby)

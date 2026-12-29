@@ -20,9 +20,10 @@ if Controls then
 
   local mode,key="none",nil
   local sites,devices,inventory={}, {}, {}
-  local loadedSite,mockInventory=nil,nil
+  local loadedSite=nil
   local pending,operation,generation=false,nil,0
   local slots,slotLabels,slotIndex={}, {}, 1
+  local legacySlots={}
   local renderRows,preview,previewSlot={},nil,nil
   local scrollOffset,maxOffset=1,1
   local expanded={}
@@ -89,7 +90,6 @@ if Controls then
     local p=currentPreset()
     local allowed=not busy and canEdit(p)
     Controls.Connect.IsDisabled=busy
-    Controls.Mock.IsDisabled=busy
     Controls.Reset.IsDisabled=busy
     Controls.Site.IsDisabled=busy
     Controls.Refresh.IsDisabled=busy or not selectedSite()
@@ -102,7 +102,6 @@ if Controls then
     Controls.StartupInfo.String=storageIssue or (startup and
       string.format("Auto-connect saved: %s | Boot: %s",startup.siteName,
         startup.startActive and "Active" or "Read Only") or "No saved startup connection. Connect, select a site, then save.")
-    Controls.MockAlternate.IsDisabled=busy or mode~="Mock" or not loadedSite or loadedSite.id~="mock-home"
     Controls.PresetSlot.IsDisabled=busy
     Controls.PresetName.IsDisabled=busy or not p
     Controls.PrevReceiverPage.IsDisabled=busy or not allowed or scrollOffset<=1
@@ -130,10 +129,10 @@ if Controls then
     for i=1,SLOT_COUNT do
       local item=slots[i]
       local ready=item and item.snapshot and sameSite(item)
-      Controls["RecallName"..i].String=string.format("%02d | %s",i,item and item.name or "(invalid storage)")
+      Controls["RecallName"..i].String=string.format("%02d | %s",i,item and item.name or (legacySlots[i] and "(legacy test preset)" or "(invalid storage)"))
       local total=0
       if item and item.snapshot then local _,_,count=Preset.rows(item); total=count end
-      Controls["RecallState"..i].String=not item and "Invalid storage" or not item.snapshot and "Not captured"
+      Controls["RecallState"..i].String=not item and (legacySlots[i] and "Clear test slot" or "Invalid storage") or not item.snapshot and "Not captured"
         or not sameSite(item) and "Different site / offline" or string.format("%d RX saved",total)
       Controls["PreviewSlot"..i].IsDisabled=busy or not ready
       Controls["RecallSlot"..i].IsDisabled=busy or not ready or not active
@@ -146,7 +145,7 @@ if Controls then
   local function refreshSlotChoices()
     slotLabels={}
     for i=1,SLOT_COUNT do
-      slotLabels[i]=string.format("%02d | %s",i,slots[i] and slots[i].name or "(invalid storage)")
+      slotLabels[i]=string.format("%02d | %s",i,slots[i] and slots[i].name or (legacySlots[i] and "(legacy test preset)" or "(invalid storage)"))
     end
     choices(Controls.PresetSlot,slotLabels,slotLabels[slotIndex])
   end
@@ -254,7 +253,8 @@ if Controls then
     Controls.PresetName.String=p and p.name or ""
     local unknown=refreshReceiverRows(p)
     if not p then
-      Controls.PresetInfo.String="Invalid slot storage. Clear slot to initialize it."
+      Controls.PresetInfo.String=legacySlots[slotIndex] and "Legacy test preset. Clear slot before using with Director."
+        or "Invalid slot storage. Clear slot to initialize it."
       choices(Controls.CaptureRows,{})
       Controls.CaptureInfo.String="No valid capture"
       updateButtons()
@@ -293,7 +293,7 @@ if Controls then
     if not decodeOk or not Preset.validate(decoded) then
       storage.String=previous; status("ERROR: Preset storage validation failed."); return false
     end
-    slots[slotIndex]=decoded
+    slots[slotIndex]=decoded; legacySlots[slotIndex]=nil
     refreshSlotChoices()
     refreshPresetUI()
     return true
@@ -305,7 +305,11 @@ if Controls then
       if raw=="" then slots[i]=Preset.empty(i)
       else
         local ok,decoded=pcall(json.decode,raw)
-        if ok then slots[i]=Preset.migrate(decoded) or false else slots[i]=false end
+        if ok then
+          -- Prior releases stored simulated presets. Never promote these to live routes.
+          legacySlots[i]=type(decoded)=="table" and decoded.mode=="Mock" or nil
+          slots[i]=Preset.migrate(decoded) or false
+        else slots[i]=false end
       end
     end
     refreshSlotChoices()
@@ -348,13 +352,13 @@ if Controls then
 
   local function reset()
     if locked() then return end
-    generation=generation+1; key=nil; mode="none"; mockInventory=nil; sites={}
+    generation=generation+1; key=nil; mode="none"; sites={}
     active=false; cancelRecall=false; expanded={}; scrollOffset=1
     Controls.ApiKey.String=""
     choices(Controls.Site,{})
     invalidatePreview()
     clearInventory()
-    status("Ready. Connect to Director, reconnect saved, or load mock data.")
+    status("Ready. Connect to Director or reconnect saved.")
     updateButtons()
   end
 
@@ -400,8 +404,7 @@ if Controls then
   end
 
   local function fetchDevices(site,callback)
-    if mode=="Mock" then callback(site.id=="mock-home" and mockInventory or {},nil)
-    elseif mode=="Director" then
+    if mode=="Director" then
       request(devicesQuery,{domainId=site.id},function(data,err)
         if err then callback(nil,err); return end
         if type(data.domain)~="table" or data.domain.id~=site.id or type(data.domain.devices)~="table" then
@@ -537,28 +540,10 @@ if Controls then
       or "ERROR: Could not clear saved credential; disconnected.")
     updateButtons()
   end
-  Controls.Mock.EventHandler=function()
-    if locked() then return end
-    reset(); mode="Mock"; mockInventory=Model.clone(Mock.devices)
-    loadSites(Mock.sites)
-  end
   Controls.Reset.EventHandler=reset
   Controls.Refresh.EventHandler=refresh
   Controls.Site.EventHandler=refresh
   Controls.Device.EventHandler=showDevice
-
-  Controls.MockAlternate.EventHandler=function()
-    if locked() or mode~="Mock" or not loadedSite or loadedSite.id~="mock-home" then return end
-    -- Change both selected and unselected receivers; scope can be demonstrated without API writes.
-    Model.mockApply(mockInventory,{deviceId="mock-rx-1",subscriptions={
-      {rxChannelIndex=1,subscribedDevice="Demo Playback",subscribedChannel="Left"},
-      {rxChannelIndex=2,subscribedDevice="Demo Playback",subscribedChannel="Right"},
-      {rxChannelIndex=3,subscribedDevice="Demo Mixer",subscribedChannel="Left"},
-      {rxChannelIndex=4,subscribedDevice="Demo Playback",subscribedChannel="Right"}}})
-    Model.mockApply(mockInventory,{deviceId="mock-lobby",subscriptions={
-      {rxChannelIndex=1,subscribedDevice="Demo Playback",subscribedChannel="Left"}}})
-    refresh()
-  end
 
   Controls.PresetSlot.EventHandler=function()
     if locked() then return end
@@ -759,26 +744,21 @@ if Controls then
   local function applyGroups(p,site,plan)
     local index=1
     local function verify(err)
-      if mode=="Mock" then verifyRecall(p,site,err,1)
-      else Timer.CallAfter(function() verifyRecall(p,site,err,1) end,1) end
+      Timer.CallAfter(function() verifyRecall(p,site,err,1) end,1)
     end
     local function sendNext()
       local group=plan.groups[index]
       if not group then verify(nil); return end
       if not active or cancelRecall then verify("Read Only enabled; remaining writes stopped"); return end
       status(string.format("Applying receiver %d of %d...",index,#plan.groups))
-      if mode=="Mock" then
-        Model.mockApply(mockInventory,group); index=index+1; sendNext()
-      else
-        request(setSubscription,{input=group},function(data,err)
-          if err or type(data.DeviceRxChannelsSubscriptionSet)~="table" or
-            data.DeviceRxChannelsSubscriptionSet.ok~=true then
-            verify(err or "Director rejected a receiver request")
-            return
-          end
-          index=index+1; sendNext()
-        end)
-      end
+      request(setSubscription,{input=group},function(data,err)
+        if err or type(data.DeviceRxChannelsSubscriptionSet)~="table" or
+          data.DeviceRxChannelsSubscriptionSet.ok~=true then
+          verify(err or "Director rejected a receiver request")
+          return
+        end
+        index=index+1; sendNext()
+      end)
     end
     sendNext()
   end
