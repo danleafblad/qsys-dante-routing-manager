@@ -9,7 +9,7 @@ A Q-SYS plugin that saves and recalls Dante routing presets through Dante Direct
 - Recall input pins, plus Routing Ready and Busy output pins
 - Optional saved connection, so it reconnects after a Core restart
 
-**Version 1.0.0.** Developed for Q-SYS Designer 10.5.2 and in production use by its author. Other Designer versions have not been checked.
+**Version 1.0.0.** In production use by its author with Q-SYS Designer 10.4.1. If you use it with another Designer version, please open an issue with your results.
 
 > This is an independent project. It is not made, endorsed or supported by Audinate or Q-SYS. Dante is a trademark of Audinate. Recalling a preset changes live audio routing, so try it on non-critical devices first.
 
