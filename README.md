@@ -92,8 +92,8 @@ GitHub Actions performs a rebuild, checks that the committed plugin is current, 
 
 ## Support
 
-This is a free plugin with best-effort support. Please open a GitHub issue with your plugin version, Designer version and the text of the Status field. Never post an API key or a design file that contains a saved one.
+Support is best-effort. Please open a GitHub issue with your plugin version, Designer version and the text of the Status field. Never post an API key or a design file that contains a saved one.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Copyright (c) 2026 Dan Leafblad. All rights reserved. Licensing terms have not been decided yet.
