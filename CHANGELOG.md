@@ -2,6 +2,7 @@
 
 ## 1.0.0 — First stable release
 - No functional changes from 0.8.0. Controls, pins, plugin ID and saved preset and startup formats are unchanged.
+- Released under the MIT license.
 - Rewrote the README for general use.
 
 ## 0.8.0 — Director-only runtime

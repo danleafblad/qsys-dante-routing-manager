@@ -1,4 +1,4 @@
-# Dante Routing Manager for Q-SYS
+# Dante Routing Manager – Q-SYS Plugin
 
 A Q-SYS plugin that saves and recalls Dante routing presets through Dante Director. Choose which receivers and RX channels each preset covers, capture their current subscriptions, then recall them from a button, a UCI or control logic.
 
@@ -92,8 +92,8 @@ GitHub Actions performs a rebuild, checks that the committed plugin is current, 
 
 ## Support
 
-Support is best-effort. Please open a GitHub issue with your plugin version, Designer version and the text of the Status field. Never post an API key or a design file that contains a saved one.
+This is a free plugin with best-effort support. Please open a GitHub issue with your plugin version, Designer version and the text of the Status field. Never post an API key or a design file that contains a saved one.
 
 ## License
 
-Copyright (c) 2026 Dan Leafblad. All rights reserved. Licensing terms have not been decided yet.
+MIT. See [LICENSE](LICENSE).
