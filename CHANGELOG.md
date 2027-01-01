@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0 — First stable release
+- No functional changes from 0.8.0. Controls, pins, plugin ID and saved preset and startup formats are unchanged.
+- Released under the MIT license.
+- Rewrote the README for general use.
+
 ## 0.8.0 — Director-only runtime
 - Removed the Load mock data and Simulate alternate routing controls, in-plugin simulated inventory, and simulated recall path.
 - All discovery, capture, recall and verification now use the Director API. Test fixtures live exclusively in the automated test harness.
